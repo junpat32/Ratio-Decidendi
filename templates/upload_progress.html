@@ -1,13 +1,24 @@
 {% extends "base.html" %}
 {% block title %}Extracting — Ratio{% endblock %}
 {% block content %}
-<h1>Extracting your brief…</h1>
-<p>This usually takes about a minute. This page checks every 3 seconds.</p>
+<h1>Reading your judgment</h1>
 <div id="status" hx-get="/upload/status/{{ document_id }}"
      hx-trigger="load, every 3s" hx-swap="innerHTML">
-  <p class="status-processing">Working…</p>
+  {% include "_status_processing.html" %}
 </div>
+<p class="note">This usually takes about a minute. You can leave this page —
+your case will appear in <a href="/cases">My cases</a> when it's ready.</p>
+
 <script>
+  const startedAt = Date.now();
+  const elapsedEl = document.getElementById('elapsed');
+  setInterval(() => {
+    if (elapsedEl) {
+      const s = Math.floor((Date.now() - startedAt) / 1000);
+      elapsedEl.textContent = s >= 60 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s + 's';
+    }
+  }, 1000);
+
   document.body.addEventListener('brief-ready', () => {
     window.location = '/review/{{ document_id }}';
   });

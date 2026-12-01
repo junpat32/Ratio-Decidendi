@@ -3,36 +3,39 @@
 {% block content %}
 <h1>My cases</h1>
 {% if not items %}
-  <p>No cases yet. <a href="/upload">Upload your first judgment</a>.</p>
+<article>
+  <h2>Nothing here yet</h2>
+  <p>Upload your first judgment and Ratio will draft a case brief,
+  checking every quote against the judgment's own paragraphs.</p>
+  <a href="/upload" role="button">Upload your first judgment</a>
+</article>
 {% else %}
-<table>
+<table class="case-table">
   <thead>
     <tr><th>Case</th><th>Status</th><th>Fields verified</th><th>Uploaded</th><th></th></tr>
   </thead>
   <tbody>
     {% for item in items %}
     <tr>
-      <td>{{ item.title }}</td>
+      <td>
+        <a href="/review/{{ item.id }}" style="font-weight:600;">{{ item.title }}</a>
+        {% if item.court %}<div class="note">{{ item.court }}</div>{% endif %}
+        {% if item.date %}<div class="note">{{ item.date }}</div>{% endif %}
+      </td>
       <td>
         {% if item.status == 'confirmed' %}
-          <span class="chip chip-green">confirmed</span>
+          <span class="pill pill-green">Confirmed</span>
         {% elif item.status == 'draft' %}
-          <span class="chip chip-amber">draft</span>
+          <span class="pill pill-amber">Draft</span>
         {% elif item.status == 'processing' %}
-          <span class="chip chip-gray">processing</span>
+          <span class="pill pill-gray">Processing</span>
         {% else %}
-          <span class="chip" style="background:#c62828;color:#fff">failed</span>
+          <span class="pill pill-red">Failed</span>
         {% endif %}
       </td>
       <td>{{ item.verified }}/{{ item.total }}</td>
       <td>{{ item.created }}</td>
-      <td>
-        {% if item.status == 'processing' %}
-          <a href="/review/{{ item.id }}">View</a>
-        {% else %}
-          <a href="/review/{{ item.id }}">Open</a>
-        {% endif %}
-      </td>
+      <td><a href="/review/{{ item.id }}">Open</a></td>
     </tr>
     {% endfor %}
   </tbody>

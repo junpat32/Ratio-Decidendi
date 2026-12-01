@@ -148,9 +148,11 @@ def test_upload_to_brief_flow(client):
     # review screen renders with statuses and paragraphs
     r = client.get("/review/1")
     assert r.status_code == 200
-    assert b"VERIFIED" in r.content
+    assert b"Verified" in r.content
     assert b"I allow the application" in r.content
     assert b"para-4" in r.content  # anchor present
+    page_text = " ".join(r.text.split())
+    assert "10 of 10 verified" in page_text  # progress line
 
 
 def test_dedupe_same_pdf_opens_existing_brief(client):
@@ -223,7 +225,7 @@ def test_user_isolation(client):
 
     # b's case list is empty
     r = client.get("/cases")
-    assert b"No cases yet" in r.content
+    assert b"Nothing here yet" in r.content
 
 
 def test_bad_login(client):
@@ -250,8 +252,34 @@ def test_scanned_pdf_friendly_error(client):
         files={"file": ("scan.pdf", io.BytesIO(scanned), "application/pdf")},
     )
     assert r.status_code == 200
-    assert b"scanned document" in r.content
+    assert b"scanned copy" in r.content
     assert b"Traceback" not in r.content
+
+
+def test_looks_right_records_event(client):
+    _make_user("her@uni.edu")
+    _login(client, "her@uni.edu")
+    _upload(client)
+    # resolve an amber field (quote deliberately broken so it's unverified)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        conn.execute(
+            "UPDATE brief_fields SET verify_status = 'unverified: quote not in paragraph' "
+            "WHERE name = 'holding'"
+        )
+    r = client.post("/review/1/looks-right", data={"name": "holding"})
+    assert r.status_code == 200
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT type, payload FROM events WHERE type = 'field_resolved'"
+        ).fetchone()
+    assert row is not None
+    assert row[1]["field"] == "holding"
+    assert row[1]["choice"] == "looks_right"
+    # resolving a field of a document she does not own: 404
+    _make_user("b@uni.edu")
+    _login(client, "b@uni.edu")
+    r = client.post("/review/1/looks-right", data={"name": "holding"})
+    assert r.status_code == 404
 
 
 def test_stuck_processing_brief_marked_failed_on_startup(client):

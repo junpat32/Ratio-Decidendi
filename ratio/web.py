@@ -144,7 +144,13 @@ def cases(request: Request, user_id: int = Depends(require_user)):
                 SELECT d.id, d.title, b.status, d.created_at,
                        (SELECT count(*) FROM brief_fields f
                          WHERE f.brief_id = b.id AND f.verify_status LIKE 'verified%%') AS verified,
-                       (SELECT count(*) FROM brief_fields f WHERE f.brief_id = b.id) AS total
+                       (SELECT count(*) FROM brief_fields f WHERE f.brief_id = b.id) AS total,
+                       (SELECT f.value FROM brief_fields f
+                         WHERE f.brief_id = b.id AND f.name = 'case_name') AS case_name,
+                       (SELECT f.value FROM brief_fields f
+                         WHERE f.brief_id = b.id AND f.name = 'court') AS court,
+                       (SELECT f.value FROM brief_fields f
+                         WHERE f.brief_id = b.id AND f.name = 'decision_date') AS decided
                 FROM documents d
                 JOIN briefs b ON b.id = (
                     SELECT id FROM briefs WHERE document_id = d.id ORDER BY id DESC LIMIT 1
@@ -157,8 +163,11 @@ def cases(request: Request, user_id: int = Depends(require_user)):
             rows = cur.fetchall()
     items = [
         {
-            "id": r[0], "title": r[1][:60], "status": r[2], "created": r[3].strftime("%d %b %Y"),
+            "id": r[0],
+            "title": (r[6] or r[1])[:60],  # case name when known, else the stored title
+            "status": r[2], "created": r[3].strftime("%d %b %Y"),
             "verified": r[4], "total": r[5],
+            "court": (r[7] or "")[:40], "date": (r[8] or "")[:24],
         }
         for r in rows
     ]
@@ -342,12 +351,26 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
     para_items = [
         {"no": p[0], "label": p[1] or str(p[0]), "text": p[2]} for p in paras
     ]
+
+    def _field_value(name: str) -> str:
+        for item in field_items:
+            if item["name"] == name:
+                return item["value"]
+        return ""
+
+    verified_count = sum(1 for f in field_items if f["status"].startswith("verified"))
+    amber_count = len(field_items) - verified_count
     return templates.TemplateResponse(
         request,
         "review.html",
         {
             "document_id": document_id,
-            "title": doc[1][:60],
+            "title": _field_value("case_name") or doc[1][:60],
+            "citation": _field_value("citation"),
+            "court": _field_value("court"),
+            "decision_date": _field_value("decision_date"),
+            "verified_count": verified_count,
+            "amber_count": amber_count,
             "status": status,
             "decision_type": decision_type,
             "dissent": dissent,
@@ -421,6 +444,36 @@ def edit_field(
             },
         },
     )
+
+
+@app.post("/review/{document_id}/looks-right")
+def looks_right(
+    document_id: int,
+    name: str = Form(...),
+    user_id: int = Depends(require_user),
+):
+    """She accepts an unverified field as-is after checking the source."""
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT b.id FROM briefs b JOIN documents d ON d.id = b.document_id "
+                "WHERE d.id = %s AND d.user_id = %s ORDER BY b.id DESC LIMIT 1",
+                (document_id, user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404)
+            cur.execute(
+                "SELECT name FROM brief_fields WHERE brief_id = %s AND name = %s",
+                (row[0], name),
+            )
+            if cur.fetchone() is None:
+                raise HTTPException(status_code=404)
+            log_event(conn, user_id, "field_resolved", {
+                "document_id": document_id, "field": name, "choice": "looks_right",
+            })
+        conn.commit()
+    return HTMLResponse("<span class='resolved-note'>\u2713 Looks right — noted</span>")
 
 
 @app.post("/review/{document_id}/confirm")

@@ -1,25 +1,77 @@
-<div class="field-card" id="field-{{ field.name }}">
-  {% if field.status == 'verified' %}
-    <span class="chip chip-green">VERIFIED</span>
-  {% elif field.status == 'verified (fuzzy)' %}
-    <span class="chip chip-green">VERIFIED (fuzzy)</span>
-  {% else %}
-    <span class="chip chip-amber">CHECK SOURCE</span>
-  {% endif %}
-  <strong>{{ field.label }}</strong>
-  {% if field.edited %}<span class="edited-flag">· you edited this</span>{% endif %}
-  {% if field.para_no is not none %}
-    · <a href="#para-{{ field.para_no }}"
-         onclick="scrollToPara({{ field.para_no }}, '{{ field.name }}'); return false;">
-         paragraph [{{ field.para_label or field.para_no }}]</a>
-  {% else %}
-    · paragraph [—]
-  {% endif %}
-  <form hx-post="/review/{{ document_id }}/edit"
+<div class="field-card{% if not field.status.startswith('verified') and not field.edited %} amber{% endif %}"
+     id="field-{{ field.name }}" data-document-id="{{ document_id }}">
+  <div class="field-head">
+    <span class="field-label">{{ field.label }}</span>
+    {% if field.status == 'verified' %}
+      <span class="pill pill-green">Verified</span>
+    {% elif field.status == 'verified (fuzzy)' %}
+      <span class="pill pill-green">Verified (fuzzy)</span>
+    {% elif field.status == 'null' %}
+      <span class="pill pill-amber">Check source</span>
+    {% else %}
+      <span class="pill pill-amber">Check source</span>
+    {% endif %}
+    {% if field.edited %}<span class="note">· you edited this</span>{% endif %}
+    {% if field.para_no is not none %}
+      <button type="button" class="para-chip" aria-label="Show paragraph {{ field.para_label or field.para_no }}"
+              onclick="scrollToPara({{ field.para_no }}, '{{ field.name }}')">
+        ¶ {{ field.para_label or field.para_no }}
+      </button>
+    {% else %}
+      <span class="para-chip" style="cursor:default;">¶ —</span>
+    {% endif %}
+  </div>
+
+  <p class="field-value judgment-text" id="value-{{ field.name }}">{{ field.value or '—' }}</p>
+
+  <div class="card-actions" id="actions-{{ field.name }}">
+    <button type="button" class="outline" data-edit="{{ field.name }}">Edit</button>
+    {% if not field.status.startswith('verified') and not field.edited %}
+    <button type="button" class="outline" data-looks-right="{{ field.name }}">Looks right</button>
+    {% endif %}
+  </div>
+
+  {# Edit mode: textarea + Save/Cancel, posted via HTMX #}
+  <form class="edit-form" id="edit-form-{{ field.name }}" hidden
+        hx-post="/review/{{ document_id }}/edit"
         hx-target="#field-{{ field.name }}"
         hx-swap="outerHTML">
     <input type="hidden" name="name" value="{{ field.name }}">
     <textarea name="value" rows="3">{{ field.value }}</textarea>
-    <button class="outline" type="submit" style="font-size:0.8rem;">Save</button>
+    <div class="card-actions">
+      <button type="submit" class="">Save</button>
+      <button type="button" class="outline" data-cancel="{{ field.name }}">Cancel</button>
+    </div>
   </form>
 </div>
+
+<script>
+  // Edit / Cancel toggling for this card (delegated per-card via data attrs)
+  document.addEventListener('click', e => {
+    const editBtn = e.target.closest('[data-edit]');
+    if (editBtn) {
+      const name = editBtn.getAttribute('data-edit');
+      const form = document.getElementById('edit-form-' + name);
+      const value = document.getElementById('value-' + name);
+      if (form && value) {
+        form.hidden = false;
+        value.hidden = true;
+        editBtn.closest('.card-actions').style.display = 'none';
+        form.querySelector('textarea').focus();
+      }
+    }
+    const cancelBtn = e.target.closest('[data-cancel]');
+    if (cancelBtn) {
+      const name = cancelBtn.getAttribute('data-cancel');
+      const form = document.getElementById('edit-form-' + name);
+      const card = document.getElementById('field-' + name);
+      if (form && card) {
+        form.hidden = true;
+        const value = document.getElementById('value-' + name);
+        if (value) value.hidden = false;
+        const actions = card.querySelector('.card-actions');
+        if (actions) actions.style.display = '';
+      }
+    }
+  });
+</script>

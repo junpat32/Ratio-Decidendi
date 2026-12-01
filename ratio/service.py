@@ -218,8 +218,9 @@ def friendly_error(exc: Exception) -> str:
     """User-facing message; never a stack trace."""
     if isinstance(exc, ScannedPdfError):
         return (
-            "This PDF looks like a scanned document with no text layer. "
-            "Ratio can't read scanned judgments yet — try a text-based PDF."
+            "This is a scanned copy, so Ratio can't read its text yet. "
+            "Download the same case from CLJ or LexisNexis, or look for a "
+            "text version on the e-Judgment Portal."
         )
     if isinstance(exc, LlmError):
         return (

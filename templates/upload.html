@@ -2,12 +2,49 @@
 {% block title %}Upload — Ratio{% endblock %}
 {% block content %}
 <h1>Upload a judgment</h1>
-{% if error %}<article style="border-color: #c62828;"><p>{{ error }}</p></article>{% endif %}
-<form method="post" action="/upload" enctype="multipart/form-data">
-  <label for="file">Judgment PDF (text-based)</label>
-  <input type="file" id="file" name="file" accept="application/pdf" required>
-  <button type="submit">Extract brief</button>
+{% if error %}
+<article style="border-color: var(--ratio-red);">
+  <p>{{ error }}</p>
+</article>
+{% endif %}
+
+<form method="post" action="/upload" enctype="multipart/form-data" id="upload-form">
+  <label for="file" class="dropzone" id="dropzone">
+    <span class="dz-icon" aria-hidden="true">&#128196;</span>
+    <strong>Drop a judgment PDF here</strong>
+    <span class="muted">or tap to choose a file</span>
+    <span class="dz-hint">Text-based PDFs work best (you can select the text).</span>
+    <input type="file" id="file" name="file" accept="application/pdf" required
+           style="display:none;">
+  </label>
+  <button type="submit" id="upload-btn" style="margin-top: 1rem;">Extract brief</button>
 </form>
-<p>Scanned PDFs can't be read yet. The same PDF is processed once —
-uploading it again just opens your existing brief.</p>
+
+<script>
+  const dz = document.getElementById('dropzone');
+  const input = document.getElementById('file');
+  ['dragenter', 'dragover'].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach(ev =>
+    dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('dragover'); }));
+  dz.addEventListener('drop', e => {
+    if (e.dataTransfer.files.length) {
+      input.files = e.dataTransfer.files;
+      updateName(e.dataTransfer.files[0]);
+    }
+  });
+  input.addEventListener('change', () => {
+    if (input.files.length) updateName(input.files[0]);
+  });
+  function updateName(file) {
+    dz.querySelector('strong').textContent = file.name;
+  }
+  document.getElementById('upload-form').addEventListener('submit', () => {
+    const btn = document.getElementById('upload-btn');
+    btn.disabled = true;
+    btn.textContent = 'Extracting…';
+  });
+</script>
+<p class="note">The same PDF is processed once — uploading it again just opens
+your existing brief. Scanned copies can't be read yet.</p>
 {% endblock %}

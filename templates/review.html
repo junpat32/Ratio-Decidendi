@@ -1,19 +1,36 @@
 {% extends "base.html" %}
 {% block title %}Review — Ratio{% endblock %}
 {% block content %}
-<h1>{{ title }}</h1>
-<p>
-  {% if status == 'confirmed' %}
-    <span class="chip chip-green">confirmed</span>
-  {% elif status == 'draft' %}
-    <span class="chip chip-amber">draft</span>
-  {% elif status == 'failed' %}
-    <span class="chip" style="background:#c62828;color:#fff">failed</span>
-  {% else %}
-    <span class="chip chip-gray">processing</span>
-  {% endif %}
-  · Decision: {{ decision_type }} · Dissent: {{ 'yes' if dissent else 'no' }}
-</p>
+<div class="review-head">
+  <div class="title-row">
+    <div>
+      <strong style="font-size:1.15rem;">{{ title }}</strong>
+      {% if citation %}<span class="muted"> · {{ citation }}</span>{% endif %}
+      {% if court %}<span class="muted"> · {{ court }}</span>{% endif %}
+      {% if decision_date %}<span class="muted"> · {{ decision_date }}</span>{% endif %}
+      <p class="progress-line">
+        {{ verified_count }} of {{ fields | length }} verified
+        {% if amber_count > 0 %} · {{ amber_count }} to check{% endif %}
+        · Decision: {{ decision_type }} · Dissent: {{ 'yes' if dissent else 'no' }}
+        {% if status == 'confirmed' %} · <span class="pill pill-green">Confirmed</span>{% endif %}
+      </p>
+    </div>
+    <div>
+      {% if status in ('draft', 'confirmed') %}
+      <form method="post" action="/review/{{ document_id }}/confirm" id="confirm-form">
+        <button type="submit" id="confirm-btn"
+                {% if amber_count > 0 %}disabled{% endif %}>Confirm brief</button>
+      </form>
+      {% if amber_count > 0 %}
+      <p class="note" id="confirm-note">
+        {{ amber_count }} field{{ 's' if amber_count != 1 }} still need{{ 's' if amber_count == 1 }}
+        a look: choose <em>Looks right</em> or edit {{ 'it' if amber_count == 1 else 'them' }} first.
+      </p>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div>
 
 {% if status == 'processing' %}
 <article><p>Still extracting — this page checks every 3 seconds and reloads when done.</p></article>
@@ -23,28 +40,29 @@
 </script>
 {% elif status == 'failed' %}
 <article style="border-color:#c62828;">
-  <p>Extraction failed.</p>
-  <form method="post" action="/retry/{{ document_id }}"><button>Retry</button></form>
+  <p><span class="pill pill-red">Failed</span> Extraction failed. Nothing was lost.</p>
+  <form method="post" action="/retry/{{ document_id }}"><button>Retry extraction</button></form>
 </article>
 {% else %}
 
+<div class="tab-bar" role="tablist">
+  <button role="tab" id="tab-brief" aria-selected="true" onclick="showTab('brief')">Brief</button>
+  <button role="tab" id="tab-judgment" aria-selected="false" onclick="showTab('judgment')">Judgment</button>
+</div>
+
 <div class="review-grid">
-  <section id="fields">
-    <h2>Fields</h2>
+  <section class="pane pane-brief" id="pane-brief">
     {% for field in fields %}
       {% include "_field_row.html" %}
     {% endfor %}
-    <form method="post" action="/review/{{ document_id }}/confirm">
-      <button type="submit">Confirm brief</button>
-    </form>
-    <p>Confirming saves your edited values as final.</p>
+    <p class="note">Values in serif are the judgment's own words. Quotes are checked
+    against the cited paragraph automatically.</p>
   </section>
 
-  <section id="paragraphs">
-    <h2>Paragraphs</h2>
+  <section class="pane pane-judgment hidden-tab" id="pane-judgment">
     {% for para in paragraphs %}
     <div class="para-anchor" id="para-{{ para.no }}">
-      <strong>[{{ para.label }}]</strong>
+      <span class="para-label" aria-hidden="true">¶ {{ para.label }}</span>
       <p class="para-text">{{ para.text }}</p>
     </div>
     {% endfor %}
@@ -54,6 +72,15 @@
 <script>
   const HIGHLIGHTS = {{ quote_json | safe }};
 
+  // --- mobile tabs -----------------------------------------------------------
+  function showTab(which) {
+    for (const w of ['brief', 'judgment']) {
+      document.getElementById('pane-' + w).classList.toggle('hidden-tab', w !== which);
+      document.getElementById('tab-' + w).setAttribute('aria-selected', String(w === which));
+    }
+  }
+
+  // --- quote highlight --------------------------------------------------------
   function normalize(s) {
     return s.toLowerCase()
       .replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'")
@@ -66,24 +93,32 @@
     document.querySelectorAll('mark.para-highlight-quote').forEach(m => {
       m.replaceWith(document.createTextNode(m.textContent));
     });
-    document.querySelectorAll('.para-highlight').forEach(el =>
-      el.classList.remove('para-highlight'));
+    document.querySelectorAll('.para-anchor.selected').forEach(el =>
+      el.classList.remove('selected'));
+    document.querySelectorAll('.para-anchor.flash').forEach(el =>
+      el.classList.remove('flash'));
   }
 
   function scrollToPara(paraNo, fieldName) {
+    // mobile: switch to the judgment tab first
+    if (document.getElementById('tab-brief') && getComputedStyle(document.getElementById('tab-brief')).display !== 'none') {
+      showTab('judgment');
+    }
     clearHighlights();
     const para = document.getElementById('para-' + paraNo);
     if (!para) return;
     para.scrollIntoView({behavior: 'smooth', block: 'start'});
+    para.classList.add('selected', 'flash');
     const entries = HIGHLIGHTS[paraNo] || [];
     const entry = entries.find(e => e.field === fieldName) || entries[0];
     const p = para.querySelector('.para-text');
     if (!p) return;
     if (entry && entry.quote && highlightIn(p, entry.quote)) return;
-    p.classList.add('para-highlight');  // fallback: whole paragraph
+    // quote not found: whole-paragraph highlight still guides the eye
+    p.classList.add('flash');
   }
 
-  // Returns true when the quote was found (normalized) and marked inline.
+  // Mark the best-matching word span of the quote inside the paragraph.
   function highlightIn(p, quote) {
     const words = p.textContent.split(/\s+/);
     const normWords = words.map(w => ({ raw: w, n: normalize(w) }));
@@ -102,15 +137,13 @@
       if (score > bestScore) { bestScore = score; bestStart = i; }
     }
     if (bestStart < 0 || bestScore / q < 0.6) return false;
-    // mark whole words from bestStart through bestStart+q-1
     const mark = document.createElement('mark');
     mark.className = 'para-highlight-quote';
     p.textContent = '';
     const before = document.createTextNode(
       words.slice(0, bestStart).join(' ') + (bestStart > 0 ? ' ' : ''));
     const marked = words.slice(bestStart, bestStart + q).join(' ');
-    const after = document.createTextNode(
-      ' ' + words.slice(bestStart + q).join(' '));
+    const after = document.createTextNode(' ' + words.slice(bestStart + q).join(' '));
     mark.textContent = marked;
     p.append(before, mark, after);
     return true;
@@ -126,6 +159,63 @@
                             dp[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
     return dp[a.length][b.length];
   }
+
+  // --- amber resolution gate ---------------------------------------------------
+  const amberNames = new Set([
+    {% for field in fields %}
+      {% if not field.status.startswith('verified') %}'{{ field.name }}',{% endif %}
+    {% endfor %}
+  ]);
+  const totalAmber = amberNames.size;
+  const confirmBtn = document.getElementById('confirm-btn');
+  const confirmNote = document.getElementById('confirm-note');
+
+  function updateGate() {
+    if (!confirmBtn) return;
+    const remaining = amberNames.size;
+    confirmBtn.disabled = remaining > 0;
+    if (confirmNote) {
+      if (remaining === 0) {
+        confirmNote.textContent = 'All fields checked — ready to confirm.';
+      } else {
+        confirmNote.textContent = remaining + ' field' + (remaining !== 1 ? 's' : '') +
+          ' still need' + (remaining === 1 ? 's' : '') + ' a look: choose Looks right or edit ' +
+          (remaining === 1 ? 'it' : 'them') + ' first.';
+      }
+    }
+  }
+
+  function resolveAmber(name) {
+    if (amberNames.delete(name)) updateGate();
+  }
+
+  function markResolved(name) {
+    resolveAmber(name);
+    const card = document.getElementById('field-' + name);
+    if (!card) return;
+    // green-ify the pill, remove the amber decision row
+    card.classList.add('resolved');
+    const decision = card.querySelector('.amber-decision');
+    if (decision) decision.remove();
+    const pill = card.querySelector('.pill');
+    if (pill) { pill.className = 'pill pill-green'; }
+  }
+
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-looks-right]');
+    if (!btn) return;
+    const name = btn.getAttribute('data-looks-right');
+    const card = document.getElementById('field-' + name);
+    const docId = card ? card.getAttribute('data-document-id') : null;
+    if (!docId) return;
+    fetch('/review/' + docId + '/looks-right', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: 'name=' + encodeURIComponent(name),
+    });
+    markResolved(name);
+  });
+  updateGate();
 </script>
 {% endif %}
 {% endblock %}
