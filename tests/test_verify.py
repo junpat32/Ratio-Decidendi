@@ -7,11 +7,13 @@ from ratio.verify import normalize, verify_brief, verify_field
 
 def _paras():
     return [
+        Paragraph(0, "Tan Ah Kau v Public Prosecutor [2019] 1 MLJ 123 High Court at Kuching",
+                  "judgment", label="0", kind="front_matter"),
         Paragraph(45, "I would allow the appeal on the ground that\n"
-                      "the decision below was irrational.", "judgment"),
+                      "the decision below was irrational.", "judgment", label="45"),
         Paragraph(38, "The test is whether the decision was one which no\n"
-                      "rea-\nsonable authority could have reached.", "judgment"),
-        Paragraph(52, "Costs are discretionary and follow the event.", "judgment"),
+                      "rea-\nsonable authority could have reached.", "judgment", label="38"),
+        Paragraph(52, "Costs are discretionary and follow the event.", "judgment", label="52"),
     ]
 
 
@@ -60,6 +62,22 @@ def test_null_quote_is_null_status():
     r = verify_field(f, "court", {p.para_no: p for p in _paras()})
     assert r.status == "null"
     assert r.para_no is None
+
+
+def test_bibliographic_field_from_front_matter_verifies():
+    # court name quoted from the headnote/case heading: legitimate
+    f = Field(value="High Court at Kuching", para_no=0,
+              quote="High Court at Kuching")
+    r = verify_field(f, "court", {p.para_no: p for p in _paras()})
+    assert r.status == "verified"
+
+
+def test_substantive_field_from_front_matter_fails():
+    # a ratio whose quote comes from the headnote "Held:" summary must fail
+    f = Field(value="Appeal allowed", para_no=0,
+              quote="High Court at Kuching")
+    r = verify_field(f, "ratio", {p.para_no: p for p in _paras()})
+    assert r.status == "unverified_front_matter"
 
 
 def test_empty_quote_is_null_status():

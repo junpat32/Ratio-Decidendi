@@ -34,6 +34,7 @@ class VerifyResult(BaseModel):
     status is one of:
       "verified" | "verified (fuzzy)" |
       "unverified: quote not in paragraph" | "unverified: paragraph not found" |
+      "unverified_front_matter" |
       "null" (model returned no quote/para for this field)
     """
 
@@ -57,6 +58,7 @@ class DocumentReport(BaseModel):
     pass_rate: float  # 0..1; null counts as a failure
 
     llm: dict = PydField(default_factory=dict)  # tokens_in/out, latency_ms, cached
+    warnings: list[str] = PydField(default_factory=list)  # parse warnings
 
     @property
     def passed_gate(self) -> bool:

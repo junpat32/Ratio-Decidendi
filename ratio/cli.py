@@ -19,7 +19,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from ratio.llm import CallStats, LLMClient, LlmError, PROMPT_VERSION, cache_key, file_sha256
-from ratio.parse import Paragraph, ScannedPdfError, parse_pdf
+from ratio.parse import Paragraph, ScannedPdfError, collect_warnings, parse_pdf
 from ratio.schema import Brief, DocumentReport
 from ratio.verify import brief_fields, verify_brief
 
@@ -65,6 +65,7 @@ def build_report(
         total=total,
         pass_rate=((verified + fuzzy) / total) if total else 0.0,
         llm=stats.model_dump() if stats else {},
+        warnings=collect_warnings(paragraphs),
     )
 
 
@@ -95,6 +96,15 @@ def _status_label(status: str) -> str:
     return _STATUS_LABEL.get(status, "CHECK SOURCE")
 
 
+def _para_label(paragraphs: dict[int, Paragraph], para_no: int | None) -> str:
+    if para_no is None:
+        return "—"
+    para = paragraphs.get(para_no)
+    if para is not None and para.label:
+        return para.label
+    return str(para_no)
+
+
 def _write_brief_md(
     brief: Brief,
     results: list,
@@ -119,9 +129,7 @@ def _write_brief_md(
         lines.append("")
         lines.append(f"{field.value or '—'}")
         lines.append("")
-        lines.append(
-            f"**{_status_label(status)}** · paragraph [{field.para_no if field.para_no is not None else '—'}]"
-        )
+        lines.append(f"**{_status_label(status)}** · paragraph [{_para_label(para_by_no, field.para_no)}]")
         if field.para_no is not None and field.para_no in para_by_no:
             lines.append("")
             lines.append(f"> {para_by_no[field.para_no].text}")
@@ -229,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         for r in report.field_results:
             if not r.status.startswith("verified"):
                 print(f"    AMBER {r.field_name} [{r.para_no}]: {r.status}")
+        for w in report.warnings:
+            print(f"    WARN {w}")
 
     total_verified = sum(r.verified + r.verified_fuzzy for r in reports)
     total_fields = sum(r.total for r in reports)

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from ratio.parse import Paragraph
 from ratio.schema import Brief
 
-PROMPT_VERSION = "spike-2"
+PROMPT_VERSION = "spike-3"
 
 CACHE_DIR = Path("outputs/.cache")
 
@@ -32,7 +32,8 @@ Hard rules:
 - Copy every quote WORD FOR WORD from the cited paragraph. Do not paraphrase, do not fix grammar.
 - Each quote must be 5-30 words long and must appear in the paragraph with that para_no.
 - Cite a real paragraph number from the judgment. Never invent one.
-- For fields with no basis in the text, return an empty quote and para_no 0.
+- Paragraph 0 is front matter (publisher headnotes, case heading, coram). Only case_name, citation, court, decision_date and judges may cite paragraph 0. facts, issues, holding, ratio and obiter must cite a numbered body paragraph.
+- For fields with no basis in the text, return an empty quote and para_no 0 only for the five front-matter fields; otherwise return an empty quote and para_no null.
 - decision_type is "unanimous", "majority" or "unclear".
 - Write values in the language of the judgment (English or Bahasa Malaysia)."""
 

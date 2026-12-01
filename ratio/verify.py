@@ -1,6 +1,12 @@
 """Quote verification: a field counts as verified only when its quote is
 found (exactly or fuzzily) in the paragraph it cites.
 
+Bibliographic fields (case_name, citation, court, decision_date, judges)
+may cite paragraph 0 (front matter: headnotes, case heading, coram).
+Substantive fields (facts, issues, holding, ratio, obiter) must cite a body
+paragraph: a substantive field citing paragraph 0 gets status
+"unverified_front_matter" and counts as a failure.
+
 normalize() lowercases, collapses whitespace, rejoins words hyphenated
 across line breaks, and maps curly quotes to straight ones.
 """
@@ -36,6 +42,10 @@ def normalize(text: str) -> str:
     return text.strip().lower()
 
 
+# Fields whose evidence may legitimately live in the front matter
+BIBLIOGRAPHIC_FIELDS = {"case_name", "citation", "court", "decision_date", "judges"}
+
+
 def verify_field(field: Field, field_name: str, paragraphs: dict[int, Paragraph]) -> VerifyResult:
     if not field.quote or field.para_no is None:
         return VerifyResult(field_name=field_name, para_no=field.para_no, status="null")
@@ -45,6 +55,12 @@ def verify_field(field: Field, field_name: str, paragraphs: dict[int, Paragraph]
             field_name=field_name,
             para_no=field.para_no,
             status="unverified: paragraph not found",
+        )
+    if para.kind == "front_matter" and field_name not in BIBLIOGRAPHIC_FIELDS:
+        return VerifyResult(
+            field_name=field_name,
+            para_no=field.para_no,
+            status="unverified_front_matter",
         )
     quote_n = normalize(field.quote)
     para_n = normalize(para.text)

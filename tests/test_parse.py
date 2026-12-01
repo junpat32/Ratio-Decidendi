@@ -1,4 +1,4 @@
-"""Parser tests: sequential markers, geometry fallback, header strip, scans."""
+"""Parser tests: front matter, sequential markers, gaps, labels, geometry."""
 
 import pytest
 
@@ -9,6 +9,7 @@ from ratio.parse import (
     _paragraph_breaks,
     _split_geometry,
     _split_numbered,
+    collect_warnings,
     parse_pdf,
     strip_repeated_lines,
 )
@@ -27,24 +28,84 @@ def _lines(*specs: str) -> list[_Line]:
     return out
 
 
-# --- item 1: sequential [n] markers only -----------------------------------
+# --- item 1: front matter vs judgment body ----------------------------------
 
-def test_sequential_run_splits():
+def test_headnote_becomes_front_matter_paragraph():
     lines = _lines(
-        "IN THE HIGH COURT",
-        "[1] First paragraph.",
-        "[2] Second paragraph.",
-        "[3] Third paragraph.",
-        "[4] Fourth paragraph.",
+        "[2019] 1 MLJ 123 — headnote and catchwords follow.",
+        "Held: the appeal is allowed with costs here and below.",
+        "[1] First body paragraph.",
+        "[2] Second body paragraph.",
+        "[3] Third body paragraph.",
     )
     paras = _split_numbered(lines)
-    assert [p.para_no for p in paras] == [0, 1, 2, 3, 4]
-    assert all(p.numbering == "judgment" for p in paras)
+    assert [p.para_no for p in paras] == [0, 1, 2, 3]
+    front = paras[0]
+    assert front.kind == "front_matter"
+    assert front.label == "0"
+    assert "Held: the appeal is allowed" in front.text
+    assert all(p.kind == "body" for p in paras[1:])
 
 
-def test_citation_at_line_start_stays_inside_paragraph():
-    # "[2019] 1 MLJ 123" wraps to the start of a line mid-paragraph:
-    # not sequential (2019 != 2), so it must NOT split
+def test_body_heading_triggers_front_matter():
+    lines = _lines(
+        "TAN AH KAU v. PUBLIC PROSECUTOR",
+        "Coram: Abang Iskandar CJ,",
+        "JUDGMENT",
+        "[1] The applicant seeks judicial review.",
+        "[2] The applicant is a company.",
+        "[3] The refusal is quashed.",
+    )
+    paras = _split_numbered(lines)
+    assert paras[0].kind == "front_matter"
+    assert "Coram" in paras[0].text
+    assert paras[1].text == "The applicant seeks judicial review."
+
+
+def test_body_heading_malay_alasan_penghakiman():
+    lines = _lines(
+        "MAHKAMAH TINGGI SABAH DAN SARAWAK",
+        "ALASAN PENGHAKIMAN",
+        "[1] Permohonan ini dibenarkan.",
+        "[2] Kos ditetapkan.",
+        "[3] Sebab-sebab berikut.",
+    )
+    paras = _split_numbered(lines)
+    assert paras[0].kind == "front_matter"
+    assert "ALASAN PENGHAKIMAN" not in paras[1].text
+
+
+def test_no_front_matter_when_body_starts_immediately():
+    lines = _lines(
+        "[1] First body paragraph.",
+        "[2] Second body paragraph.",
+        "[3] Third body paragraph.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.para_no for p in paras] == [1, 2, 3]
+    assert all(p.kind == "body" for p in paras)
+
+
+# --- item 2: gap tolerance ---------------------------------------------------
+
+def test_gap_within_3_stays_numbered_with_warning():
+    lines = _lines(
+        "[1] One.",
+        "[2] Two.",
+        "[4] Four after a skipped number.",
+        "[5] Five.",
+    )
+    paras = _split_numbered(lines)
+    assert paras is not None
+    labels = [p.label for p in paras]
+    assert labels == ["1", "2", "4", "5"]
+    warnings = collect_warnings(paras)
+    assert len(warnings) == 1
+    assert "[2]" in warnings[0] and "[4]" in warnings[0]
+
+
+def test_citation_2019_stays_inside_paragraph_despite_gap_tolerance():
+    # [2019] is a jump of 2019-2: way beyond prev+3, stays inside para 2
     lines = _lines(
         "[1] The plaintiff cited the case of",
         "[2019] 1 MLJ 123 which is the leading authority.",
@@ -53,55 +114,68 @@ def test_citation_at_line_start_stays_inside_paragraph():
         "[4] A fourth.",
     )
     paras = _split_numbered(lines)
-    assert [p.para_no for p in paras] == [1, 2, 3, 4]
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
     assert "[2019] 1 MLJ 123" in paras[0].text
 
 
-def test_footnote_marker_out_of_sequence_stays_inside():
-    # back-reference to [1] mid-document (footnote style) stays inside
+def test_more_than_two_gaps_falls_back():
     lines = _lines(
-        "[1] First paragraph with a footnote reference",
-        "to an earlier paragraph.",
-        "[2] Second paragraph, see footnote [1].",
+        "[1] One.",
+        "[3] Three.",
+        "[5] Five.",
+        "[7] Seven.",
+        "[9] Nine.",
+    )
+    assert _split_numbered(lines) is None
+
+
+def test_first_marker_year_falls_back():
+    # a leading year citation (4 digits) never starts a body; [1] takes over
+    lines = _lines(
+        "[2019] 1 MLJ 123 cited at the top.",
+        "[1] Body starts here in fact.",
+        "[2] Second body paragraph.",
+        "[3] Third body paragraph.",
+    )
+    paras = _split_numbered(lines)
+    assert paras is not None
+    assert "[2019]" in paras[0].text  # stays in front matter
+    assert paras[1].text == "Body starts here in fact."
+
+
+# --- item 3: labels ----------------------------------------------------------
+
+def test_letter_suffix_labels():
+    lines = _lines(
+        "[11] Eleven.",
+        "[12] Twelve.",
+        "[12A] Twelve A, a separate paragraph.",
+        "[13] Thirteen.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["11", "12", "12A", "13"]
+    # seq is reading order
+    assert [p.para_no for p in paras] == [11, 12, 12, 13]
+    assert paras[2].text == "Twelve A, a separate paragraph."
+    assert collect_warnings(paras) == []  # no gap: 12A same number as 12
+
+
+def test_sequential_run_no_warnings():
+    lines = _lines(
+        "IN THE HIGH COURT",
+        "[1] First.",
+        "[2] Second.",
         "[3] Third.",
         "[4] Fourth.",
     )
     paras = _split_numbered(lines)
-    assert [p.para_no for p in paras] == [1, 2, 3, 4]
-    assert "see footnote [1]" in paras[1].text
+    assert [p.para_no for p in paras] == [0, 1, 2, 3, 4]
+    assert collect_warnings(paras) == []
 
 
-def test_non_sequential_run_falls_back():
-    # numbering jumps (2, 4, 7): too few sequential markers -> None
-    lines = _lines(
-        "[2] Not starting at one.",
-        "[4] Jumps.",
-        "[7] Jumps again.",
-        "Body text follows.",
-    )
-    assert _split_numbered(lines) is None
-
-
-def test_first_marker_must_be_one():
-    # starts at [3] and continues 4, 5 — first must be [1], so no split
-    lines = _lines(
-        "[3] First seen marker.",
-        "[4] Second.",
-        "[5] Third.",
-    )
-    assert _split_numbered(lines) is None
-
-
-# --- item 2: geometry-based unnumbered fallback ----------------------------
+# --- geometry fallback -------------------------------------------------------
 
 def test_paragraph_breaks_on_double_gap():
-    page = _lines(
-        "First para line one.",
-        "First para line two.",
-        "Second para line one.|72|200",  # gap 82 vs median 18: break
-        "Second para line two.",
-    )
-    # recompute tops: lines 1-3 tight, then a big gap
     page = [
         _Line("First para line one.", 72.0, 100.0),
         _Line("First para line two.", 72.0, 118.0),
@@ -146,12 +220,13 @@ def test_geometry_split_page_boundary_new_paragraph():
     assert paras[1].text == "Start of page two para."
 
 
-# --- PDF-level tests (synthetic PDFs) --------------------------------------
+# --- PDF-level tests (synthetic PDFs) ----------------------------------------
 
 def test_numbered_judgment_pdf(numbered_pdf):
     paras = parse_pdf(str(numbered_pdf))
     assert [p.para_no for p in paras] == [0, 1, 2, 3, 4, 5]
-    assert all(p.numbering == "judgment" for p in paras)
+    assert paras[0].kind == "front_matter"  # court heading before [1]
+    assert all(p.kind == "body" for p in paras[1:])
     assert "judicial review" in paras[1].text
     # header line stripped
     assert "COMMON PAGE HEADER" not in " ".join(p.text for p in paras)
