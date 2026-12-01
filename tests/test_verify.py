@@ -1,0 +1,85 @@
+"""Verify tests: the four statuses from the spec's worked example."""
+
+from ratio.parse import Paragraph
+from ratio.schema import Brief, Field
+from ratio.verify import normalize, verify_brief, verify_field
+
+
+def _paras():
+    return [
+        Paragraph(45, "I would allow the appeal on the ground that\n"
+                      "the decision below was irrational.", "judgment"),
+        Paragraph(38, "The test is whether the decision was one which no\n"
+                      "rea-\nsonable authority could have reached.", "judgment"),
+        Paragraph(52, "Costs are discretionary and follow the event.", "judgment"),
+    ]
+
+
+def test_exact_match_verified():
+    f = Field(value="Appeal allowed", para_no=45,
+              quote="I would allow the appeal on the ground that")
+    r = verify_field(f, "holding", {p.para_no: p for p in _paras()})
+    assert r.status == "verified"
+    assert r.fuzzy_score is None
+
+
+def test_fuzzy_match_tolerates_minor_noise():
+    # the model's quote has one small deviation the normalizer can't fix
+    f = Field(value="Irrationality test", para_no=38,
+              quote="no reasonably authority could have reached")
+    r = verify_field(f, "ratio", {p.para_no: p for p in _paras()})
+    assert r.status == "verified (fuzzy)"
+    assert r.fuzzy_score >= 90
+
+
+def test_exact_match_when_hyphenation_rejoined():
+    # normalize() rejoins "rea-\nsonable" into "reasonable": exact match
+    f = Field(value="Test", para_no=38,
+              quote="no reasonable authority could have reached")
+    paras = {p.para_no: p for p in _paras()}
+    para38 = paras[38].text
+    assert "rea-\nsonable" in para38  # fixture still has the hyphenated break
+    r = verify_field(f, "ratio", paras)
+    assert r.status == "verified"
+
+
+def test_quote_not_in_paragraph():
+    f = Field(value="Costs", para_no=52, quote="costs are always payable immediately")
+    r = verify_field(f, "obiter_1", {p.para_no: p for p in _paras()})
+    assert r.status == "unverified: quote not in paragraph"
+    assert r.fuzzy_score < 90
+
+
+def test_paragraph_not_found():
+    f = Field(value="Issue 2", para_no=120, quote="anything")
+    r = verify_field(f, "issue_2", {p.para_no: p for p in _paras()})
+    assert r.status == "unverified: paragraph not found"
+
+
+def test_normalize_handles_quotes_and_hyphenation():
+    assert normalize("“Hello”  World ") == '"hello" world'
+    assert normalize("rea-\nsonable") == "reasonable"
+    assert normalize("rea- \n sonable") == "reasonable"
+    assert normalize("A  B\tC") == "a b c"
+
+
+def test_verify_brief_covers_all_fields():
+    brief = Brief(
+        case_name=Field(value="A v B", para_no=45, quote="I would allow the appeal"),
+        citation=Field(value="[2023] 1 MLJ 1", para_no=45, quote="I would allow the appeal"),
+        court=Field(value="High Court", para_no=45, quote="I would allow the appeal"),
+        decision_date=Field(value="1 March 2023", para_no=38, quote="no reasonable authority"),
+        judges=Field(value="Abang Iskandar CJ", para_no=52, quote="Costs are discretionary"),
+        facts=Field(value="Timber licence refused", para_no=45, quote="I would allow the appeal"),
+        holding=Field(value="Appeal allowed", para_no=45, quote="I would allow the appeal"),
+        ratio=Field(value="Irrationality test", para_no=38, quote="no reasonable authority"),
+        issues=[Field(value="Was refusal irrational?", para_no=45, quote="I would allow the appeal")],
+        obiter=[Field(value="Costs", para_no=52, quote="Costs are discretionary and follow")],
+    )
+    results = verify_brief(brief, _paras())
+    names = [r.field_name for r in results]
+    assert names == [
+        "case_name", "citation", "court", "decision_date", "judges",
+        "facts", "holding", "ratio", "issue_1", "obiter_1",
+    ]
+    assert all(r.status == "verified" for r in results)

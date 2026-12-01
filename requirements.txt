@@ -1,0 +1,5 @@
+pdfplumber
+pydantic>=2
+rapidfuzz
+openai
+python-dotenv
