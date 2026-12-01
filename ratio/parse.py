@@ -62,13 +62,40 @@ class ScannedPdfError(Exception):
     """Raised when a PDF page has no extractable text (scanned document)."""
 
 
+def _has_body_text(page) -> bool:
+    """True when the page has a real text layer, not just a scan stamp.
+
+    A page counts as scanned when a full-page image covers the content area
+    and the text sits in a narrow strip (the eFiling verification stamp on
+    a rasterized judgment page) — the body exists only as pixels.
+    """
+    lines = page.extract_text_lines()
+    if not lines:
+        return False
+    full_page_image = any(
+        img["x0"] <= page.width * 0.05
+        and img["top"] <= page.height * 0.05
+        and img["x1"] >= page.width * 0.95
+        and img["bottom"] >= page.height * 0.95
+        for img in page.images
+    )
+    if not full_page_image:
+        return True
+    # text squeezed into a vertical strip < 5% of page height: a stamp
+    text_tops = [line["top"] for line in lines]
+    text_height = max(
+        line["bottom"] for line in lines
+    ) - min(text_tops)
+    return text_height >= page.height * 0.05
+
+
 def extract_pages(pdf_path: str) -> list[list[_Line]]:
     """Return per-page lines with geometry. Raises ScannedPdfError on scans."""
     pages: list[list[_Line]] = []
     with pdfplumber.open(pdf_path) as pdf:
         for page_no, page in enumerate(pdf.pages, start=1):
             text = page.extract_text() or ""
-            if len(text.strip()) < MIN_CHARS_PER_PAGE_FOR_TEXT:
+            if len(text.strip()) < MIN_CHARS_PER_PAGE_FOR_TEXT or not _has_body_text(page):
                 raise ScannedPdfError(
                     f"{pdf_path}: page {page_no} has no text layer "
                     f"({len(text.strip())} chars) — scanned PDF? OCR is out of scope."

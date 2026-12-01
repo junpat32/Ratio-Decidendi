@@ -153,7 +153,7 @@ class LLMClient:
                 response = self.client.chat.completions.create(
                     model=self.model,
                     temperature=self.temperature,
-                    messages=_messages(paragraphs),
+                    messages=_messages(paragraphs, json_mode=True),
                     response_format={"type": "json_object"},
                 )
                 return self._parse_content(response), _usage(response)
@@ -165,11 +165,16 @@ class LLMClient:
         content = response.choices[0].message.content
         if not content:
             raise LlmError("empty response from model")
+        # some OpenAI-compatible providers wrap JSON in a markdown code fence
+        if content.lstrip().startswith("```"):
+            content = content.lstrip().split("\n", 1)[1] if "\n" in content else content
+            if "```" in content:
+                content = content.rsplit("```", 1)[0]
         try:
             data = json.loads(content)
         except json.JSONDecodeError as exc:
             raise LlmError(f"invalid JSON from model: {exc}") from exc
-        return Brief.model_validate(data)
+        return Brief.model_validate(_coerce_field_lists(data))
 
 
 def _usage(response) -> dict | None:
@@ -178,6 +183,26 @@ def _usage(response) -> dict | None:
         return None
     data = getattr(usage, "model_dump", None)
     return data() if callable(data) else dict(usage)
+
+
+_LIST_FIELDS = ("issues", "obiter")
+
+
+def _coerce_field_lists(data: dict) -> dict:
+    """Normalise provider deviations before Pydantic validation.
+
+    - issues/obiter: a single object instead of a one-element list
+    - decision_type: a full {value, quote, para_no} field object instead
+      of the enum string
+    """
+    for key in _LIST_FIELDS:
+        value = data.get(key)
+        if isinstance(value, dict):
+            data[key] = [value]
+    decision_type = data.get("decision_type")
+    if isinstance(decision_type, dict):
+        data["decision_type"] = decision_type.get("value", "unclear")
+    return data
 
 
 def _cache_path(key_str: str) -> Path:
@@ -201,16 +226,26 @@ def _cache_store(key_str: str, data: dict) -> None:
     )
 
 
-def _messages(paragraphs: list[Paragraph]) -> list[dict]:
+JSON_MODE_INSTRUCTION = """
+IMPORTANT — output format: return a single JSON object with exactly these keys:
+case_name, citation, court, decision_date, judges, facts, holding, ratio (each an
+object with the three keys "value", "para_no", "quote"), issues, obiter (arrays of
+such objects), decision_type (the string "unanimous", "majority" or "unclear") and
+dissent_present (true/false). Every field object MUST include "value" (your answer
+for that field), "para_no" (the cited paragraph number) and "quote" (the verbatim
+quote). Do not omit "value"."""
+
+
+def _messages(paragraphs: list[Paragraph], json_mode: bool = False) -> list[dict]:
     para_text = "\n".join(f"{p.para_no} | {p.text}" for p in paragraphs)
+    user_content = USER_PROMPT.format(
+        para_count=len(paragraphs), paragraphs=para_text
+    )
+    if json_mode:
+        user_content += JSON_MODE_INSTRUCTION
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": USER_PROMPT.format(
-                para_count=len(paragraphs), paragraphs=para_text
-            ),
-        },
+        {"role": "user", "content": user_content},
     ]
 
 
