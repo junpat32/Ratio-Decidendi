@@ -9,8 +9,8 @@ class Field(BaseModel):
     """One brief field: a claim plus the paragraph number and quote that back it."""
 
     value: str
-    para_no: int
-    quote: str
+    para_no: int | None = None
+    quote: str | None = None
 
 
 class Brief(BaseModel):
@@ -29,11 +29,17 @@ class Brief(BaseModel):
 
 
 class VerifyResult(BaseModel):
-    """Outcome of the quote check for one field."""
+    """Outcome of the quote check for one field.
+
+    status is one of:
+      "verified" | "verified (fuzzy)" |
+      "unverified: quote not in paragraph" | "unverified: paragraph not found" |
+      "null" (model returned no quote/para for this field)
+    """
 
     field_name: str
-    para_no: int
-    status: str  # "verified" | "verified (fuzzy)" | "unverified: ..."
+    para_no: int | None
+    status: str
     fuzzy_score: int | None = None
 
 
@@ -44,8 +50,13 @@ class DocumentReport(BaseModel):
     paragraph_count: int
     field_results: list[VerifyResult]
     verified: int
+    verified_fuzzy: int
+    unverified: int
+    null: int
     total: int
-    pass_rate: float  # 0..1
+    pass_rate: float  # 0..1; null counts as a failure
+
+    llm: dict = PydField(default_factory=dict)  # tokens_in/out, latency_ms, cached
 
     @property
     def passed_gate(self) -> bool:

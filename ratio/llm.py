@@ -3,19 +3,28 @@
 LLM_BASE_URL, LLM_API_KEY, LLM_MODEL. Tries JSON-schema structured output
 first; on providers that reject the schema, falls back to JSON mode plus
 Pydantic validation, with one retry.
+
+Extractions are cached on disk keyed by SHA-256(file bytes) + PROMPT_VERSION
++ LLM_MODEL, so re-running the spike on the same judgments costs nothing and
+is reproducible. Every call records tokens and latency.
 """
 
+import hashlib
 import json
 import os
+import time
 from collections.abc import Callable
+from pathlib import Path
 
 from openai import OpenAI
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ratio.parse import Paragraph
 from ratio.schema import Brief
 
-PROMPT_VERSION = "spike-1"
+PROMPT_VERSION = "spike-2"
+
+CACHE_DIR = Path("outputs/.cache")
 
 SYSTEM_PROMPT = """You are a precise legal assistant. You draft a case brief from a court judgment.
 
@@ -23,7 +32,7 @@ Hard rules:
 - Copy every quote WORD FOR WORD from the cited paragraph. Do not paraphrase, do not fix grammar.
 - Each quote must be 5-30 words long and must appear in the paragraph with that para_no.
 - Cite a real paragraph number from the judgment. Never invent one.
-- For fields with no basis in the text, use an empty quote and para_no 0.
+- For fields with no basis in the text, return an empty quote and para_no 0.
 - decision_type is "unanimous", "majority" or "unclear".
 - Write values in the language of the judgment (English or Bahasa Malaysia)."""
 
@@ -34,25 +43,33 @@ Paragraphs are given as "para_no | text". The judgment has {para_count} paragrap
 {paragraphs}"""
 
 
-def _paragraph_text(paragraphs: list[Paragraph]) -> str:
-    return "\n".join(f"{p.para_no} | {p.text}" for p in paragraphs)
-
-
-def _messages(paragraphs: list[Paragraph]) -> list[dict]:
-    return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": USER_PROMPT.format(
-                para_count=len(paragraphs),
-                paragraphs=_paragraph_text(paragraphs),
-            ),
-        },
-    ]
-
-
 class LlmError(Exception):
     """Extraction could not be completed after retries."""
+
+
+class _UnsupportedSchemaError(Exception):
+    """Provider does not support json_schema response_format."""
+
+
+class CallStats(BaseModel):
+    """Cost and latency for one extraction (cached hits cost nothing)."""
+
+    cached: bool = False
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    latency_ms: int | None = None
+
+
+def file_sha256(path: Path | str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cache_key(sha: str, prompt_version: str, model: str) -> str:
+    return hashlib.sha256(f"{sha}|{prompt_version}|{model}".encode()).hexdigest()
 
 
 class LLMClient:
@@ -80,15 +97,36 @@ class LLMClient:
             temperature=float(os.environ.get("LLM_TEMPERATURE", "0")),
         )
 
-    def extract_brief(self, paragraphs: list[Paragraph]) -> Brief:
-        """Extract a Brief. Structured output first, JSON mode fallback, one retry each."""
-        try:
-            return self._with_structured_output(paragraphs)
-        except (_UnsupportedSchemaError, ValidationError, LlmError):
-            pass
-        return self._with_json_mode(paragraphs)
+    def extract_brief(
+        self, paragraphs: list[Paragraph], cache_key_str: str | None = None
+    ) -> tuple[Brief, CallStats]:
+        """Extract a Brief. Returns (brief, stats).
 
-    def _with_structured_output(self, paragraphs: list[Paragraph]) -> Brief:
+        Structured output first, JSON mode fallback, one retry each. When
+        cache_key_str is given, a disk cache is consulted before any call.
+        """
+        stats = CallStats()
+        if cache_key_str is not None:
+            cached = _cache_load(cache_key_str)
+            if cached is not None:
+                stats.cached = True
+                return Brief.model_validate(cached), stats
+
+        start = time.perf_counter()
+        try:
+            brief, usage = self._with_structured_output(paragraphs)
+        except (_UnsupportedSchemaError, ValidationError, LlmError):
+            brief, usage = self._with_json_mode(paragraphs)
+        stats.latency_ms = int((time.perf_counter() - start) * 1000)
+        if usage is not None:
+            stats.tokens_in = usage.get("prompt_tokens")
+            stats.tokens_out = usage.get("completion_tokens")
+
+        if cache_key_str is not None:
+            _cache_store(cache_key_str, brief.model_dump(mode="json"))
+        return brief, stats
+
+    def _with_structured_output(self, paragraphs: list[Paragraph]) -> tuple[Brief, dict | None]:
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -105,9 +143,9 @@ class LLMClient:
             )
         except Exception as exc:  # provider rejected structured output
             raise _UnsupportedSchemaError(str(exc)) from exc
-        return self._parse_content(response)
+        return self._parse_content(response), _usage(response)
 
-    def _with_json_mode(self, paragraphs: list[Paragraph]) -> Brief:
+    def _with_json_mode(self, paragraphs: list[Paragraph]) -> tuple[Brief, dict | None]:
         last_error: Exception | None = None
         for attempt in (1, 2):  # one retry on failure
             try:
@@ -117,7 +155,7 @@ class LLMClient:
                     messages=_messages(paragraphs),
                     response_format={"type": "json_object"},
                 )
-                return self._parse_content(response)
+                return self._parse_content(response), _usage(response)
             except (ValidationError, LlmError) as exc:
                 last_error = exc
         raise LlmError(f"JSON-mode extraction failed twice: {last_error}")
@@ -133,8 +171,46 @@ class LLMClient:
         return Brief.model_validate(data)
 
 
-class _UnsupportedSchemaError(Exception):
-    """Provider does not support json_schema response_format."""
+def _usage(response) -> dict | None:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    data = getattr(usage, "model_dump", None)
+    return data() if callable(data) else dict(usage)
+
+
+def _cache_path(key_str: str) -> Path:
+    return CACHE_DIR / f"{key_str}.json"
+
+
+def _cache_load(key_str: str) -> dict | None:
+    path = _cache_path(key_str)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def _cache_store(key_str: str, data: dict) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _cache_path(key_str).write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _messages(paragraphs: list[Paragraph]) -> list[dict]:
+    para_text = "\n".join(f"{p.para_no} | {p.text}" for p in paragraphs)
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": USER_PROMPT.format(
+                para_count=len(paragraphs), paragraphs=para_text
+            ),
+        },
+    ]
 
 
 def _brief_json_schema() -> dict:
@@ -184,13 +260,3 @@ def _brief_json_schema() -> dict:
         ],
         "additionalProperties": False,
     }
-
-
-def extract_brief_from_paragraphs(
-    paragraphs: list[Paragraph],
-    client_factory: Callable[[], LLMClient] | None = None,
-) -> tuple[Brief, str]:
-    """Convenience wrapper: returns (brief, prompt_version)."""
-    factory = client_factory or LLMClient.from_env
-    brief = factory().extract_brief(paragraphs)
-    return brief, PROMPT_VERSION

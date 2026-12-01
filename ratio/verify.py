@@ -37,6 +37,8 @@ def normalize(text: str) -> str:
 
 
 def verify_field(field: Field, field_name: str, paragraphs: dict[int, Paragraph]) -> VerifyResult:
+    if not field.quote or field.para_no is None:
+        return VerifyResult(field_name=field_name, para_no=field.para_no, status="null")
     para = paragraphs.get(field.para_no)
     if para is None:
         return VerifyResult(

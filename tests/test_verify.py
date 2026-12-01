@@ -1,4 +1,4 @@
-"""Verify tests: the four statuses from the spec's worked example."""
+"""Verify tests: all statuses from the spec, including null fields."""
 
 from ratio.parse import Paragraph
 from ratio.schema import Brief, Field
@@ -37,8 +37,7 @@ def test_exact_match_when_hyphenation_rejoined():
     f = Field(value="Test", para_no=38,
               quote="no reasonable authority could have reached")
     paras = {p.para_no: p for p in _paras()}
-    para38 = paras[38].text
-    assert "rea-\nsonable" in para38  # fixture still has the hyphenated break
+    assert "rea-\nsonable" in paras[38].text  # fixture still has the hyphenated break
     r = verify_field(f, "ratio", paras)
     assert r.status == "verified"
 
@@ -54,6 +53,19 @@ def test_paragraph_not_found():
     f = Field(value="Issue 2", para_no=120, quote="anything")
     r = verify_field(f, "issue_2", {p.para_no: p for p in _paras()})
     assert r.status == "unverified: paragraph not found"
+
+
+def test_null_quote_is_null_status():
+    f = Field(value="Unknown court", para_no=None, quote=None)
+    r = verify_field(f, "court", {p.para_no: p for p in _paras()})
+    assert r.status == "null"
+    assert r.para_no is None
+
+
+def test_empty_quote_is_null_status():
+    f = Field(value="Unknown court", para_no=0, quote="")
+    r = verify_field(f, "court", {p.para_no: p for p in _paras()})
+    assert r.status == "null"
 
 
 def test_normalize_handles_quotes_and_hyphenation():

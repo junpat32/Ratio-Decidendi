@@ -23,17 +23,20 @@ legal knowledge needed.
 
 ## Setup
 
-Python 3.12+ (3.14 works too) with venv:
+Python 3.12, pinned via uv (`.python-version`):
 
 ```bash
-python -m venv .venv
-.venv/Scripts/python -m pip install pdfplumber pydantic rapidfuzz openai python-dotenv pytest reportlab
+uv python install 3.12
+uv venv .venv --python 3.12
+uv pip install -r requirements-dev.txt
 cp .env.example .env   # then fill in LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
 ```
 
 Any OpenAI-compatible chat API works. Structured (JSON-schema) output is
 tried first; providers without it fall back to JSON mode + Pydantic
-validation with one retry.
+validation with one retry. Extractions are cached in `outputs/.cache/`
+keyed by SHA-256(file) + prompt version + model, so re-runs are free and
+reproducible.
 
 ## Run
 
@@ -45,9 +48,17 @@ validation with one retry.
 .venv/Scripts/python -m ratio.cli samples/
 ```
 
-Put judgment PDFs in `samples/`. Results land in `outputs/`:
-one `<stem>.brief.json` per judgment (fields + `_verify` statuses) and
-`report.json` (per-document and overall pass rates).
+Put judgment PDFs in `samples/`. Results land in `outputs/`: per judgment
+`<stem>.brief.json` (fields + `_verify` statuses) and `<stem>.brief.md`
+(student-readable draft: value, status, para number, full source paragraph),
+plus `report.json` — per-document and overall pass rates (verified / fuzzy /
+unverified / null), per-field pass rates, and LLM tokens and latency.
+
+A paragraph marker `[n]` only counts when it starts a line AND continues the
+sequence [1], [2], ... — so citations like "[2019] 1 MLJ 123" wrapped to a
+line start never split a paragraph. Unnumbered judgments split on line
+geometry (vertical gap > 1.5x median spacing, or indent past the median left
+margin).
 
 **Exit code 0 = the 2 Dec gate passed (≥ 50% of fields verified); 1 = failed.**
 
