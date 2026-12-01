@@ -32,6 +32,7 @@ NUMBERED_P1 = [
     "It carries on business as a timber contractor.",
     "[3] The respondent refused the renewal of a licence.",
     "The refusal was communicated by letter dated 1 March 2023.",
+    "Page 1 of 2",  # digit-varying footer
 ]
 
 NUMBERED_P2 = [
@@ -40,6 +41,7 @@ NUMBERED_P2 = [
     "The applicant says it was made without evidence.",
     "[5] I allow the application. The refusal is quashed.",
     "There is no order as to costs.",
+    "Page 2 of 2",
 ]
 
 UNNUMBERED_P1 = [

@@ -87,44 +87,54 @@ ZONE_LINES = 2  # a header/footer candidate must sit in the first/last N lines o
 def strip_repeated_lines(pages: list[list[_Line]]) -> list[list[_Line]]:
     """Remove header/footer lines that repeat on >50% of pages.
 
-    A repeated line only counts when it sits within the first or last few
-    lines of every page it appears on, so body text that happens to repeat
-    never gets stripped. With a single page there is nothing to compare
-    against: nothing is stripped.
+    Lines are compared with every digit replaced by "#", so "Page 3 of 20"
+    and "Page 4 of 20" count as the same repeated line. A repeated line
+    only counts when it sits within the first or last few lines of every
+    page it appears on, so body text that happens to repeat never gets
+    stripped. With a single page there is nothing to compare against:
+    nothing is stripped.
     """
     if len(pages) < 2:
         return pages
     threshold = len(pages) * 0.5
     counts: dict[str, int] = {}
     for lines in pages:
-        for line in {line.text.strip().lower() for line in lines if line.text.strip()}:
-            counts[line] = counts.get(line, 0) + 1
+        for key in {_footer_key(line.text) for line in lines if line.text.strip()}:
+            counts[key] = counts.get(key, 0) + 1
     candidates = {line for line, n in counts.items() if n > threshold}
     if not candidates:
         return pages
 
     stripped_pages: list[list[_Line]] = []
     for lines in pages:
-        normalized = [line.text.strip().lower() for line in lines]
         keep: list[_Line] = []
         for i, line in enumerate(lines):
-            text = normalized[i]
-            if text in candidates:
+            if not line.text.strip():
+                keep.append(line)
+                continue
+            key = _footer_key(line.text)
+            if key in candidates:
                 # must be near the top or bottom of this page AND every other
                 near_edge = i < ZONE_LINES or i >= len(lines) - ZONE_LINES
-                if near_edge and _always_near_edge(text, pages):
+                if near_edge and _always_near_edge(key, pages):
                     continue  # header/footer: drop
             keep.append(line)
         stripped_pages.append(keep)
     return stripped_pages
 
 
-def _always_near_edge(text: str, pages: list[list[_Line]]) -> bool:
-    """True when text sits within ZONE_LINES of an edge on every page it is on."""
+def _footer_key(text: str) -> str:
+    """Comparison key for header/footer lines: lowercased, digits -> '#'."""
+    return re.sub(r"\d", "#", text.strip().lower())
+
+
+def _always_near_edge(key: str, pages: list[list[_Line]]) -> bool:
+    """True when the line with this key sits within ZONE_LINES of an edge
+    on every page it appears on."""
     for lines in pages:
-        normalized = [line.text.strip().lower() for line in lines]
+        normalized = [_footer_key(line.text) for line in lines]
         for i, t in enumerate(normalized):
-            if t == text and not (i < ZONE_LINES or i >= len(normalized) - ZONE_LINES):
+            if t == key and not (i < ZONE_LINES or i >= len(normalized) - ZONE_LINES):
                 return False
     return True
 
@@ -132,16 +142,18 @@ def _always_near_edge(text: str, pages: list[list[_Line]]) -> bool:
 def _body_start(lines: list[_Line]) -> int | None:
     """Index of the first judgment-body line, or None when no marker found.
 
-    The body starts at the first JUDGMENT-style heading line, or at the
-    first line-leading marker whose number is small (<= 3 digits, so a
-    [2019] citation never starts a body), whichever comes first.
+    With a JUDGMENT-style heading, the body starts at the first [1] marker
+    AFTER that heading. With no heading, the body starts at the first [1].
     """
+    heading_idx = None
     for i, line in enumerate(lines):
-        text = line.text.strip()
-        if _BODY_HEADING.match(text):
-            return i
-        m = _MARKER.match(text)
-        if m and len(m.group(1)) <= 3:
+        if _BODY_HEADING.match(line.text.strip()):
+            heading_idx = i
+            break
+    search_from = heading_idx + 1 if heading_idx is not None else 0
+    for i in range(search_from, len(lines)):
+        m = _MARKER.match(lines[i].text.strip())
+        if m and int(m.group(1)) == 1:
             return i
     return None
 
@@ -149,10 +161,10 @@ def _body_start(lines: list[_Line]) -> int | None:
 def _split_numbered(lines: list[_Line]) -> list[Paragraph] | None:
     """Split on sequential [n] markers, with front matter as paragraph 0.
 
-    Accepts a marker when it continues the sequence: same number as the
-    previous plus a letter suffix, or n in prev+1..prev+3. Small gaps are
-    recorded as warnings; more than 2 gaps, or a first marker other than
-    [1], rejects the numbered path (returns None).
+    The first accepted marker must be [1] (a letter suffix like [1A] is
+    fine). Later markers continue the sequence: same number as the previous
+    plus a letter suffix, or n in prev+1..prev+3. Small gaps are recorded
+    as warnings; more than 2 gaps rejects the numbered path (returns None).
     """
     start = _body_start(lines)
     if start is None:
@@ -170,7 +182,7 @@ def _split_numbered(lines: list[_Line]) -> list[Paragraph] | None:
         n = int(m.group(1))
         suffix = m.group(2)
         if not markers:
-            if n > 999:  # first marker must not be a year-like citation
+            if n != 1:  # first accepted marker must be [1] ([1A] is fine)
                 return None
             markers.append((i, f"{n}{suffix}", ""))
             continue

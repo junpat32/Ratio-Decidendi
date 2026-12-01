@@ -75,6 +75,29 @@ def test_body_heading_malay_alasan_penghakiman():
     assert "ALASAN PENGHAKIMAN" not in paras[1].text
 
 
+def test_body_starts_at_first_one_after_heading():
+    # headnote contains "[1] Held: ..." points, then a JUDGMENT heading,
+    # then the real body [1]..[3]: the body starts at the SECOND [1]
+    lines = _lines(
+        "[2019] 1 MLJ 123 — headnote.",
+        "[1] Held: the appeal is allowed with costs here and below.",
+        "[2] Held: irrationality is the applicable standard.",
+        "JUDGMENT",
+        "[1] This is an application for judicial review.",
+        "[2] The applicant seeks certiorari.",
+        "[3] The refusal is quashed.",
+    )
+    paras = _split_numbered(lines)
+    assert paras is not None
+    # everything before the post-heading [1] is front matter
+    assert paras[0].kind == "front_matter"
+    assert "[1] Held: the appeal is allowed" in paras[0].text
+    assert "JUDGMENT" in paras[0].text
+    # body starts at the [1] AFTER the heading
+    assert [p.para_no for p in paras[1:]] == [1, 2, 3]
+    assert paras[1].text == "This is an application for judicial review."
+
+
 def test_no_front_matter_when_body_starts_immediately():
     lines = _lines(
         "[1] First body paragraph.",
@@ -143,21 +166,59 @@ def test_first_marker_year_falls_back():
     assert paras[1].text == "Body starts here in fact."
 
 
-# --- item 3: labels ----------------------------------------------------------
+# --- item 1: first marker must be [1]; suffix and later runs ----------------
 
-def test_letter_suffix_labels():
+def test_first_marker_must_be_one():
     lines = _lines(
-        "[11] Eleven.",
-        "[12] Twelve.",
-        "[12A] Twelve A, a separate paragraph.",
-        "[13] Thirteen.",
+        "[3] First seen marker.",
+        "[4] Second.",
+        "[5] Third.",
+    )
+    assert _split_numbered(lines) is None
+
+
+def test_full_run_with_suffix_paras():
+    # [1]..[10] then [11][12][12A][13]: first marker is [1], all accepted
+    specs = [f"[{n}] Paragraph {n}." for n in range(1, 11)]
+    specs += ["[11] Eleven.", "[12] Twelve.", "[12A] Twelve A.", "[13] Thirteen."]
+    paras = _split_numbered(_lines(*specs))
+    assert [p.label for p in paras] == [
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "12A", "13",
+    ]
+    assert collect_warnings(paras) == []
+    assert paras[12].text == "Twelve A."
+
+
+def test_front_matter_marker_before_body_one():
+    # a "[5] ..." line in the front matter (e.g. headnote points) must not
+    # hijack the body: [1]..[3] after it is the real body
+    lines = _lines(
+        "HEADNOTE — the appellant raised the following points:",
+        "[5] the licence was refused without reasons;",
+        "JUDGMENT",
+        "[1] This is an application for judicial review.",
+        "[2] The applicant seeks certiorari.",
+        "[3] The refusal is quashed.",
     )
     paras = _split_numbered(lines)
-    assert [p.label for p in paras] == ["11", "12", "12A", "13"]
-    # seq is reading order
-    assert [p.para_no for p in paras] == [11, 12, 12, 13]
-    assert paras[2].text == "Twelve A, a separate paragraph."
-    assert collect_warnings(paras) == []  # no gap: 12A same number as 12
+    assert paras is not None
+    # front matter is one paragraph containing the headnote points
+    assert paras[0].kind == "front_matter"
+    assert "[5] the licence was refused" in paras[0].text
+    # body starts at the [1] AFTER the heading
+    assert [p.para_no for p in paras[1:]] == [1, 2, 3]
+    assert paras[1].text == "This is an application for judicial review."
+
+
+def test_letter_suffix_on_first_marker_ok():
+    # [1A] as the first marker: n == 1, so the first-marker rule passes
+    lines = _lines(
+        "[1A] First paragraph, numbered 1A in this report.",
+        "[2] Second paragraph.",
+        "[3] Third paragraph.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1A", "2", "3"]
 
 
 def test_sequential_run_no_warnings():
@@ -270,3 +331,41 @@ def test_strip_keeps_line_on_half_pages():
     out = strip_repeated_lines(pages)
     joined = " ".join(line.text for page in out for line in page)
     assert "SOMETIMES" not in joined
+
+
+def test_strip_page_number_footers_digit_normalized():
+    # "Page 3 of 20" and "Page 4 of 20" differ only in digits: same footer
+    pages = [
+        [_Line("Body alpha one.", 72, 100), _Line("Page 3 of 20", 72, 700)],
+        [_Line("Body beta one.", 72, 100), _Line("Page 4 of 20", 72, 700)],
+        [_Line("Page 1 of 20", 72, 100), _Line("Body gamma.", 72, 200), _Line("Page 5 of 20", 72, 700)],
+    ]
+    out = strip_repeated_lines(pages)
+    joined = " ".join(line.text for page in out for line in page)
+    assert "Page 3" not in joined and "Page 4" not in joined
+    assert "Page 5" not in joined
+    assert "Body alpha one." in joined and "Body gamma." in joined
+
+
+def test_strip_keeps_body_line_with_numbers():
+    # a body line containing digits, repeated mid-page: kept (not near edges)
+    filler = [f"Filler line {i}." for i in range(1, 6)]
+
+    def _page(page_no, extra):
+        lines = [_Line(f"Page {page_no} of 4", 72, 100)]
+        lines += [_Line(t, 72, 118 + 18 * i) for i, t in enumerate(filler[:3])]
+        lines += extra  # middle of the page
+        lines += [_Line(t, 72, 300 + 18 * i) for i, t in enumerate(filler[3:])]
+        return lines
+
+    pages = [
+        _page(1, [_Line("The sum was 300 ringgit.", 72, 250)]),
+        _page(2, [_Line("The sum was 300 ringgit.", 72, 250)]),
+        _page(3, [_Line("Plain body line.", 72, 250)]),
+    ]
+    out = strip_repeated_lines(pages)
+    joined = " ".join(line.text for page in out for line in page)
+    assert "Page 1 of 4" not in joined and "Page 3 of 4" not in joined
+    # the repeated numeric body line sits mid-page (index 4 of 9): kept twice
+    assert joined.count("The sum was 300 ringgit.") == 2
+    assert "Plain body line." in joined

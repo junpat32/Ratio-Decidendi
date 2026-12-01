@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from ratio.parse import Paragraph
 from ratio.schema import Brief
 
-PROMPT_VERSION = "spike-3"
+PROMPT_VERSION = "spike-4"
 
 CACHE_DIR = Path("outputs/.cache")
 
