@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Ratio{% endblock %}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2/dist/htmx.min.js" defer></script>
+  <style>
+    .chip { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .chip-green { background: #2e7d32; color: #fff; }
+    .chip-amber { background: #b58a00; color: #fff; }
+    .chip-gray { background: #777; color: #fff; }
+    .field-card { border: 1px solid #ddd; border-radius: 8px; padding: 0.8rem; margin-bottom: 0.8rem; }
+    .para-anchor { scroll-margin-top: 1rem; }
+    .para-highlight { background: #fff3c4; border-radius: 4px; padding: 0.1rem 0.2rem; }
+    .para-highlight-quote { background: #ffe08a; }
+    .edited-flag { font-size: 0.75rem; color: #555; }
+    .status-processing { color: #b58a00; }
+    .status-confirmed { color: #2e7d32; }
+    .status-failed { color: #c62828; }
+    @media (min-width: 900px) {
+      .review-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="container">
+    <ul>
+      <li><strong>Ratio</strong></li>
+    </ul>
+    <ul>
+      <li><a href="/upload">Upload</a></li>
+      <li><a href="/cases">My cases</a></li>
+      <li>
+        <form method="post" action="/logout" style="margin:0">
+          <button class="outline secondary" type="submit">Log out</button>
+        </form>
+      </li>
+    </ul>
+  </nav>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

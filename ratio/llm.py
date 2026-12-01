@@ -60,6 +60,7 @@ class CallStats(BaseModel):
     cached: bool = False
     tokens_in: int | None = None
     tokens_out: int | None = None
+    reasoning_tokens: int | None = None
     latency_ms: int | None = None
     coercions: list[str] = PydField(default_factory=list)
 
@@ -73,7 +74,8 @@ def file_sha256(path: Path | str) -> str:
 
 
 def cache_key(sha: str, prompt_version: str, model: str) -> str:
-    return hashlib.sha256(f"{sha}|{prompt_version}|{model}".encode()).hexdigest()
+    effort = os.environ.get("LLM_REASONING_EFFORT") or "default"
+    return hashlib.sha256(f"{sha}|{prompt_version}|{model}|{effort}".encode()).hexdigest()
 
 
 class LLMClient:
@@ -100,6 +102,12 @@ class LLMClient:
             model=os.environ["LLM_MODEL"],
             temperature=float(os.environ.get("LLM_TEMPERATURE", "0")),
         )
+
+    def _create(self, **kwargs):
+        effort = os.environ.get("LLM_REASONING_EFFORT")
+        if effort:
+            kwargs["extra_body"] = {"reasoning_effort": effort}
+        return self.client.chat.completions.create(**kwargs)
 
     def extract_brief(
         self, paragraphs: list[Paragraph], cache_key_str: str | None = None
@@ -128,6 +136,8 @@ class LLMClient:
         if usage is not None:
             stats.tokens_in = usage.get("prompt_tokens")
             stats.tokens_out = usage.get("completion_tokens")
+            details = usage.get("completion_tokens_details") or {}
+            stats.reasoning_tokens = details.get("reasoning_tokens")
         stats.coercions = list(COERCION_WARNINGS)
 
         if cache_key_str is not None:
@@ -136,7 +146,7 @@ class LLMClient:
 
     def _with_structured_output(self, paragraphs: list[Paragraph]) -> tuple[Brief, dict | None]:
         try:
-            response = self.client.chat.completions.create(
+            response = self._create(
                 model=self.model,
                 temperature=self.temperature,
                 messages=_messages(paragraphs),
@@ -157,7 +167,7 @@ class LLMClient:
         last_error: Exception | None = None
         for attempt in (1, 2):  # one retry on failure
             try:
-                response = self.client.chat.completions.create(
+                response = self._create(
                     model=self.model,
                     temperature=self.temperature,
                     messages=_messages(paragraphs, json_mode=True),

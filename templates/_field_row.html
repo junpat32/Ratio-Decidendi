@@ -1,0 +1,25 @@
+<div class="field-card" id="field-{{ field.name }}">
+  {% if field.status == 'verified' %}
+    <span class="chip chip-green">VERIFIED</span>
+  {% elif field.status == 'verified (fuzzy)' %}
+    <span class="chip chip-green">VERIFIED (fuzzy)</span>
+  {% else %}
+    <span class="chip chip-amber">CHECK SOURCE</span>
+  {% endif %}
+  <strong>{{ field.label }}</strong>
+  {% if field.edited %}<span class="edited-flag">· you edited this</span>{% endif %}
+  {% if field.para_no is not none %}
+    · <a href="#para-{{ field.para_no }}"
+         onclick="scrollToPara({{ field.para_no }}, '{{ field.name }}'); return false;">
+         paragraph [{{ field.para_label or field.para_no }}]</a>
+  {% else %}
+    · paragraph [—]
+  {% endif %}
+  <form hx-post="/review/{{ document_id }}/edit"
+        hx-target="#field-{{ field.name }}"
+        hx-swap="outerHTML">
+    <input type="hidden" name="name" value="{{ field.name }}">
+    <textarea name="value" rows="3">{{ field.value }}</textarea>
+    <button class="outline" type="submit" style="font-size:0.8rem;">Save</button>
+  </form>
+</div>

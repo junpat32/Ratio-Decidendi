@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Upload — Ratio{% endblock %}
+{% block content %}
+<h1>Upload a judgment</h1>
+{% if error %}<article style="border-color: #c62828;"><p>{{ error }}</p></article>{% endif %}
+<form method="post" action="/upload" enctype="multipart/form-data">
+  <label for="file">Judgment PDF (text-based)</label>
+  <input type="file" id="file" name="file" accept="application/pdf" required>
+  <button type="submit">Extract brief</button>
+</form>
+<p>Scanned PDFs can't be read yet. The same PDF is processed once —
+uploading it again just opens your existing brief.</p>
+{% endblock %}

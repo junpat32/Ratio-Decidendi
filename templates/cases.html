@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}My cases — Ratio{% endblock %}
+{% block content %}
+<h1>My cases</h1>
+{% if not items %}
+  <p>No cases yet. <a href="/upload">Upload your first judgment</a>.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>Case</th><th>Status</th><th>Fields verified</th><th>Uploaded</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr>
+      <td>{{ item.title }}</td>
+      <td>
+        {% if item.status == 'confirmed' %}
+          <span class="chip chip-green">confirmed</span>
+        {% elif item.status == 'draft' %}
+          <span class="chip chip-amber">draft</span>
+        {% elif item.status == 'processing' %}
+          <span class="chip chip-gray">processing</span>
+        {% else %}
+          <span class="chip" style="background:#c62828;color:#fff">failed</span>
+        {% endif %}
+      </td>
+      <td>{{ item.verified }}/{{ item.total }}</td>
+      <td>{{ item.created }}</td>
+      <td>
+        {% if item.status == 'processing' %}
+          <a href="/review/{{ item.id }}">View</a>
+        {% else %}
+          <a href="/review/{{ item.id }}">Open</a>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

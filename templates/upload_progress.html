@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Extracting — Ratio{% endblock %}
+{% block content %}
+<h1>Extracting your brief…</h1>
+<p>This usually takes about a minute. This page checks every 3 seconds.</p>
+<div id="status" hx-get="/upload/status/{{ document_id }}"
+     hx-trigger="load, every 3s" hx-swap="innerHTML">
+  <p class="status-processing">Working…</p>
+</div>
+<script>
+  document.body.addEventListener('brief-ready', () => {
+    window.location = '/review/{{ document_id }}';
+  });
+</script>
+{% endblock %}

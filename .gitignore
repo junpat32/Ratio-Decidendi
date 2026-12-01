@@ -5,3 +5,5 @@ __pycache__/
 samples/
 outputs/
 .pytest_cache/
+.env.backup
+docker-compose.yml
