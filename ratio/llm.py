@@ -17,12 +17,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from openai import OpenAI
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field as PydField, ValidationError
 
 from ratio.parse import Paragraph
 from ratio.schema import Brief
 
-PROMPT_VERSION = "spike-4"
+PROMPT_VERSION = "spike-5"
 
 CACHE_DIR = Path("outputs/.cache")
 
@@ -33,6 +33,8 @@ Hard rules:
 - Each quote must be 5-30 words long and must appear in the paragraph with that para_no.
 - Cite a real paragraph number from the judgment. Never invent one.
 - Paragraph 0 is front matter (publisher headnotes, case heading, coram). Only case_name, citation, court, decision_date and judges may cite paragraph 0. facts, issues, holding, ratio and obiter must cite a numbered body paragraph.
+- issues: list EVERY distinct issue the court decided, up to 6, as separate array items, each with its own para_no and quote.
+- obiter: list every distinct obiter remark (statements not necessary to the decision), up to 4, as separate array items, each with its own para_no and quote. Use an empty array if there are none.
 - For fields with no basis in the text, return an empty quote and para_no 0 only for the five front-matter fields; otherwise return an empty quote and para_no null.
 - decision_type is "unanimous", "majority" or "unclear".
 - Write values in the language of the judgment (English or Bahasa Malaysia)."""
@@ -59,6 +61,7 @@ class CallStats(BaseModel):
     tokens_in: int | None = None
     tokens_out: int | None = None
     latency_ms: int | None = None
+    coercions: list[str] = PydField(default_factory=list)
 
 
 def file_sha256(path: Path | str) -> str:
@@ -105,7 +108,10 @@ class LLMClient:
 
         Structured output first, JSON mode fallback, one retry each. When
         cache_key_str is given, a disk cache is consulted before any call.
+        Shape coercions performed during parsing are recorded in
+        CallStats.coercions.
         """
+        COERCION_WARNINGS.clear()
         stats = CallStats()
         if cache_key_str is not None:
             cached = _cache_load(cache_key_str)
@@ -122,6 +128,7 @@ class LLMClient:
         if usage is not None:
             stats.tokens_in = usage.get("prompt_tokens")
             stats.tokens_out = usage.get("completion_tokens")
+        stats.coercions = list(COERCION_WARNINGS)
 
         if cache_key_str is not None:
             _cache_store(cache_key_str, brief.model_dump(mode="json"))
@@ -187,6 +194,10 @@ def _usage(response) -> dict | None:
 
 _LIST_FIELDS = ("issues", "obiter")
 
+# Coercion warnings accumulated for the current extraction; reset per call.
+# The CLI folds these into the report and prints them as WARN lines.
+COERCION_WARNINGS: list[str] = []
+
 
 def _coerce_field_lists(data: dict) -> dict:
     """Normalise provider deviations before Pydantic validation.
@@ -194,14 +205,23 @@ def _coerce_field_lists(data: dict) -> dict:
     - issues/obiter: a single object instead of a one-element list
     - decision_type: a full {value, quote, para_no} field object instead
       of the enum string
+
+    Each coercion logs a WARN (recorded for the report) because the model
+    was asked for an array and returned a scalar.
     """
     for key in _LIST_FIELDS:
         value = data.get(key)
         if isinstance(value, dict):
             data[key] = [value]
+            COERCION_WARNINGS.append(
+                f"model returned a single object for '{key}', coerced to a one-element list"
+            )
     decision_type = data.get("decision_type")
     if isinstance(decision_type, dict):
         data["decision_type"] = decision_type.get("value", "unclear")
+        COERCION_WARNINGS.append(
+            "model returned an object for 'decision_type', coerced to its value"
+        )
     return data
 
 
@@ -229,11 +249,12 @@ def _cache_store(key_str: str, data: dict) -> None:
 JSON_MODE_INSTRUCTION = """
 IMPORTANT — output format: return a single JSON object with exactly these keys:
 case_name, citation, court, decision_date, judges, facts, holding, ratio (each an
-object with the three keys "value", "para_no", "quote"), issues, obiter (arrays of
-such objects), decision_type (the string "unanimous", "majority" or "unclear") and
-dissent_present (true/false). Every field object MUST include "value" (your answer
-for that field), "para_no" (the cited paragraph number) and "quote" (the verbatim
-quote). Do not omit "value"."""
+object with the three keys "value", "para_no", "quote"), issues, obiter (ARRAYS of
+such objects — one item per distinct issue, up to 6; one per distinct obiter remark,
+up to 4; use [] when there are none), decision_type (the string "unanimous",
+"majority" or "unclear") and dissent_present (true/false). Every field object MUST
+include "value" (your answer for that field), "para_no" (the cited paragraph
+number) and "quote" (the verbatim quote). Do not omit "value"."""
 
 
 def _messages(paragraphs: list[Paragraph], json_mode: bool = False) -> list[dict]:

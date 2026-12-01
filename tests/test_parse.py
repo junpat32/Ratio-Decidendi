@@ -166,6 +166,127 @@ def test_first_marker_year_falls_back():
     assert paras[1].text == "Body starts here in fact."
 
 
+# --- dot and paren numbering styles ------------------------------------------
+
+def test_dot_numbering_full_run():
+    lines = _lines(
+        "JUDGMENT",
+        "1. The appellant was convicted.",
+        "2. He appealed against conviction.",
+        "3. The appeal raises one question.",
+        "4. We allow the appeal.",
+    )
+    paras = _split_numbered(lines)
+    # "JUDGMENT" heading is front matter (body starts at the 1. after it)
+    assert [p.label for p in paras] == ["0", "1", "2", "3", "4"]
+    assert paras[0].kind == "front_matter"
+    assert all(p.kind == "body" for p in paras[1:])
+    assert paras[1].text == "The appellant was convicted."
+
+
+def test_dot_numbering_gap_tolerance():
+    lines = _lines(
+        "1. One.",
+        "2. Two.",
+        "4. Four after a skipped number.",
+        "5. Five.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1", "2", "4", "5"]
+    assert len(collect_warnings(paras)) == 1
+
+
+def test_year_wrapped_to_line_start_stays_inside():
+    # "...under section 39B of the DDA" wraps so "1952." starts a line:
+    # 1952 is a jump far beyond prev+3, so it stays inside the paragraph
+    lines = _lines(
+        "1. The appellant was charged under section 39B(1)(a) DDA",
+        "1952. He was found guilty by the High Court.",
+        "2. The appeal followed.",
+        "3. A third point.",
+        "4. A fourth.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
+    assert "1952. He was found guilty" in paras[0].text
+
+
+def test_section_number_wrapped_to_line_start_stays_inside():
+    # quoted statute text: "180. (1) When the case..." mid-paragraph
+    lines = _lines(
+        "1. The Court of Appeal quoted section 173 of the Criminal Procedure",
+        "180. (1) When the case for the prosecution is concluded,",
+        "2. The section provides for a defence.",
+        "3. A third point.",
+        "4. A fourth.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
+    assert "180. (1) When the case" in paras[0].text
+
+
+def test_paren_numbering_full_run():
+    lines = _lines(
+        "1. Introduction text.",
+        "2. More text.",
+        "(1) A sub-rule in the rules list.",  # different style mid-body
+        "3. Continuing the main run.",
+        "4. Fourth.",
+    )
+    paras = _split_numbered(lines)
+    # (1) is a paren marker in a dot run: style mismatch, stays inside para 2
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
+    assert "(1) A sub-rule" in paras[1].text
+
+
+def test_paren_style_alone_works():
+    lines = _lines(
+        "(1) First point.",
+        "(2) Second point.",
+        "(3) Third point.",
+        "(4) Fourth point.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
+    assert paras[0].text == "First point."
+
+
+def test_dot_first_marker_must_be_one():
+    lines = _lines(
+        "3. Not starting at one.",
+        "4. Second line.",
+        "5. Third line.",
+    )
+    assert _split_numbered(lines) is None
+
+
+def test_dot_more_than_two_gaps_falls_back():
+    lines = _lines(
+        "1. One.",
+        "3. Three.",
+        "5. Five.",
+        "7. Seven.",
+        "9. Nine.",
+    )
+    assert _split_numbered(lines) is None
+
+
+def test_quoted_judgment_numbering_in_block_quote():
+    # a block quote of another judgment restarts at [18]: style differs
+    # from the dot run, so the quote stays inside the current paragraph
+    lines = _lines(
+        "1. The Court of Appeal held as follows:",
+        "“18. We agree with the High Court's finding on",
+        "possession. The judgment focused on other matters.”",
+        "2. The appellant disagrees with that reasoning.",
+        "3. A third point.",
+        "4. A fourth.",
+    )
+    paras = _split_numbered(lines)
+    assert [p.label for p in paras] == ["1", "2", "3", "4"]
+    assert "We agree with the High Court's finding" in paras[0].text
+
+
 # --- item 1: first marker must be [1]; suffix and later runs ----------------
 
 def test_first_marker_must_be_one():

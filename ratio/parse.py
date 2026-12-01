@@ -28,8 +28,26 @@ import pdfplumber
 
 MIN_CHARS_PER_PAGE_FOR_TEXT = 20  # below this, a page counts as having no text layer
 
-# A potential paragraph marker at the start of a line: [1], [12], [12A]
-_MARKER = re.compile(r"^\[(\d+)([A-Za-z]?)\]")
+# Paragraph marker styles at the start of a line: [1], [12A]; 1. 12.; (1) (12)
+_MARKER_BRACKET = re.compile(r"^\[(\d+)([A-Za-z]?)\]")
+_MARKER_DOT = re.compile(r"^(\d{1,3})\.\s")
+_MARKER_PAREN = re.compile(r"^\((\d{1,3})\)\s")
+_MARKER_BY_STYLE = {"bracket": _MARKER_BRACKET, "dot": _MARKER_DOT, "paren": _MARKER_PAREN}
+
+
+def _match_marker(text: str) -> tuple[int, str, str] | None:
+    """(number, suffix, style) for a line-leading paragraph marker, or None.
+
+    style is "bracket" | "dot" | "paren". Dot/paren numbers are capped at 3
+    digits so years ("1952.") and long numbers never look like markers here;
+    the gap rules reject the rest.
+    """
+    for pattern, style in ((_MARKER_BRACKET, "bracket"), (_MARKER_DOT, "dot"), (_MARKER_PAREN, "paren")):
+        m = pattern.match(text)
+        if m:
+            return int(m.group(1)), m.group(2) if style == "bracket" else "", style
+    return None
+
 
 # Judgment-body heading (case-insensitive, full line up to trailing colon)
 _BODY_HEADING = re.compile(
@@ -169,8 +187,9 @@ def _always_near_edge(key: str, pages: list[list[_Line]]) -> bool:
 def _body_start(lines: list[_Line]) -> int | None:
     """Index of the first judgment-body line, or None when no marker found.
 
-    With a JUDGMENT-style heading, the body starts at the first [1] marker
-    AFTER that heading. With no heading, the body starts at the first [1].
+    With a JUDGMENT-style heading, the body starts at the first "1" marker
+    (any style: [1], 1. or (1)) AFTER that heading. With no heading, the
+    body starts at the first "1" marker anywhere.
     """
     heading_idx = None
     for i, line in enumerate(lines):
@@ -179,19 +198,23 @@ def _body_start(lines: list[_Line]) -> int | None:
             break
     search_from = heading_idx + 1 if heading_idx is not None else 0
     for i in range(search_from, len(lines)):
-        m = _MARKER.match(lines[i].text.strip())
-        if m and int(m.group(1)) == 1:
+        marker = _match_marker(lines[i].text.strip())
+        if marker and marker[0] == 1:
             return i
     return None
 
 
 def _split_numbered(lines: list[_Line]) -> list[Paragraph] | None:
-    """Split on sequential [n] markers, with front matter as paragraph 0.
+    """Split on sequential numbered markers, with front matter as paragraph 0.
 
-    The first accepted marker must be [1] (a letter suffix like [1A] is
-    fine). Later markers continue the sequence: same number as the previous
-    plus a letter suffix, or n in prev+1..prev+3. Small gaps are recorded
-    as warnings; more than 2 gaps rejects the numbered path (returns None).
+    Markers may be [n], n. or (n) at line start. The first accepted marker
+    must be number 1 (a bracket letter suffix like [1A] is fine). Later
+    markers continue the sequence in the SAME style: same number plus a
+    letter suffix (bracket only), or n in prev+1..prev+3. Small gaps are
+    recorded as warnings; more than 2 gaps rejects the numbered path
+    (returns None). Non-sequential line-leading numbers (years "1952.",
+    section numbers "180.", citations "[2019]") stay inside the running
+    paragraph.
     """
     start = _body_start(lines)
     if start is None:
@@ -201,32 +224,36 @@ def _split_numbered(lines: list[_Line]) -> list[Paragraph] | None:
     front = [t for t in front if t]
 
     body = lines[start:]
-    markers: list[tuple[int, str, str]] = []  # (index, label, warning or "")
+    markers: list[tuple[int, str, str, str]] = []  # (index, label, warning, style)
     for i, line in enumerate(body):
-        m = _MARKER.match(line.text.strip())
-        if not m:
+        matched = _match_marker(line.text.strip())
+        if not matched:
             continue
-        n = int(m.group(1))
-        suffix = m.group(2)
+        n, suffix, style = matched
+        label = f"{n}{suffix}"
         if not markers:
-            if n != 1:  # first accepted marker must be [1] ([1A] is fine)
+            if n != 1:  # first accepted marker must be 1 ([1A] is fine)
                 return None
-            markers.append((i, f"{n}{suffix}", ""))
+            markers.append((i, label, "", style))
             continue
         prev_label = markers[-1][1]
+        prev_style = markers[-1][3]
+        if style != prev_style:
+            # different numbering style: quote of another judgment — not a marker here
+            continue
         prev_num = int(re.match(r"\d+", prev_label).group(0))
         if suffix and n == prev_num:
             # [12A] right after [12]: new paragraph, no sequence change
-            markers.append((i, f"{n}{suffix}", ""))
+            markers.append((i, label, "", style))
             continue
         gap = n - prev_num
         if 1 <= gap <= MAX_GAP:
-            warning = "" if gap == 1 else f"paragraph numbering jumps from [{prev_label}] to [{n}{suffix}]"
-            markers.append((i, f"{n}{suffix}", warning))
+            warning = "" if gap == 1 else f"paragraph numbering jumps from [{prev_label}] to [{label}]"
+            markers.append((i, label, warning, style))
             continue
-        # not sequential (e.g. [2019] citation): stays inside the current paragraph
+        # not sequential (e.g. [2019] citation, 1952. year): stays inside the paragraph
 
-    gaps = sum(1 for _, _, w in markers if w)
+    gaps = sum(1 for _, _, w, _s in markers if w)
     if len(markers) < 3 or gaps > MAX_GAPS:
         return None
 
@@ -234,11 +261,10 @@ def _split_numbered(lines: list[_Line]) -> list[Paragraph] | None:
     if front:
         paras.append(Paragraph(0, " ".join(front), "judgment", label="0", kind="front_matter"))
     for seq in range(len(markers)):
-        start_i, label, warning = markers[seq]
+        start_i, label, warning, style = markers[seq]
         stop_i = markers[seq + 1][0] if seq + 1 < len(markers) else len(body)
-        # First line of the paragraph is the marker line: drop "[n] " prefix
-        first_text = body[start_i].text.strip()
-        first_text = _MARKER.sub("", first_text, count=1).strip()
+        # First line of the paragraph is the marker line: drop its prefix
+        first_text = _MARKER_BY_STYLE[style].sub("", body[start_i].text.strip(), count=1).strip()
         rest = [line.text.strip() for line in body[start_i + 1:stop_i] if line.text.strip()]
         para = Paragraph(
             int(re.match(r"\d+", label).group(0)),

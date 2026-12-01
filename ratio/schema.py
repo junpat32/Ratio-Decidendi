@@ -57,8 +57,11 @@ class DocumentReport(BaseModel):
     total: int
     pass_rate: float  # 0..1; null counts as a failure
 
-    llm: dict = PydField(default_factory=dict)  # tokens_in/out, latency_ms, cached
-    warnings: list[str] = PydField(default_factory=list)  # parse warnings
+    llm: dict = PydField(default_factory=dict)  # tokens_in/out, latency_ms, cached, coercions
+    warnings: list[str] = PydField(default_factory=list)  # parse + coercion warnings
+    paragraph_stats: dict = PydField(default_factory=dict)  # median_words, max_words
+    issue_count: int = 0
+    obiter_count: int = 0
 
     @property
     def passed_gate(self) -> bool:

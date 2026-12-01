@@ -52,6 +52,12 @@ def build_report(
     null = sum(1 for r in results if r.status == "null")
     unverified = len(results) - verified - fuzzy - null
     total = len(results)
+    word_counts = [len(p.text.split()) for p in paragraphs]
+    sorted_words = sorted(word_counts)
+    n = len(sorted_words)
+    median_words = (
+        sorted_words[n // 2] if n % 2 else (sorted_words[n // 2 - 1] + sorted_words[n // 2]) / 2
+    ) if n else 0
     return DocumentReport(
         file=pdf_path.name,
         case_name=brief.case_name.value if brief else "",
@@ -65,7 +71,14 @@ def build_report(
         total=total,
         pass_rate=((verified + fuzzy) / total) if total else 0.0,
         llm=stats.model_dump() if stats else {},
-        warnings=collect_warnings(paragraphs),
+        warnings=collect_warnings(paragraphs)
+        + (stats.coercions if stats else []),
+        paragraph_stats={
+            "median_words": median_words,
+            "max_words": max(word_counts) if word_counts else 0,
+        },
+        issue_count=len(brief.issues) if brief else 0,
+        obiter_count=len(brief.obiter) if brief else 0,
     )
 
 
@@ -229,6 +242,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  LLM: {tok}, {stats.latency_ms} ms{cache_note}")
         pct = f"{report.pass_rate:.0%}" if report.total else "n/a"
         print(f"  paragraphs: {report.paragraph_count} ({report.numbering}-numbered)")
+        pstats = report.paragraph_stats
+        print(
+            f"  paragraph length (words): median {pstats.get('median_words')}, "
+            f"max {pstats.get('max_words')}"
+        )
+        if brief is not None:
+            print(f"  issues: {len(brief.issues)}, obiter: {len(brief.obiter)}")
         print(
             f"  fields: {report.verified} verified, {report.verified_fuzzy} fuzzy, "
             f"{report.unverified} unverified, {report.null} null "
