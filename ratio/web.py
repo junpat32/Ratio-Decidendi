@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from starlette.middleware.sessions import SessionMiddleware
@@ -24,12 +24,23 @@ load_dotenv()
 BASE_DIR = Path(__file__).parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
+IS_PRODUCTION = os.environ.get("APP_ENV") == "production"
+
+if IS_PRODUCTION and not os.environ.get("SESSION_SECRET"):
+    raise RuntimeError(
+        "SESSION_SECRET must be set when APP_ENV=production. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    )
+
 app = FastAPI(title="Ratio")
 app.add_middleware(
-    SessionMiddleware, secret_key=os.environ.get("SESSION_SECRET", "dev-secret-change-me")
+    SessionMiddleware,
+    secret_key=os.environ.get("SESSION_SECRET", "dev-secret-change-me"),
+    https_only=IS_PRODUCTION,  # secure cookies: only sent over HTTPS
+    same_site="lax",
 )
 
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 # --- dependencies -----------------------------------------------------------
@@ -74,6 +85,19 @@ def startup() -> None:
                     "UPDATE documents SET title = title WHERE id = %s", (document_id,)
                 )
         conn.commit()
+
+
+@app.get("/healthz")
+def healthz():
+    """Render health check: 200 when the app and database respond."""
+    try:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "db-down"})
+    return {"status": "ok"}
 
 
 # --- auth -------------------------------------------------------------------
@@ -196,7 +220,8 @@ async def upload(
         )
     if len(pdf_bytes) > MAX_UPLOAD_BYTES:
         return templates.TemplateResponse(
-            request, "upload.html", {"error": "That file is larger than 20 MB."}
+            request, "upload.html",
+            {"error": "That file is larger than 25 MB. Try a smaller PDF — or split the judgment."},
         )
     if (file.filename or "").lower()[-4:] != ".pdf":
         return templates.TemplateResponse(

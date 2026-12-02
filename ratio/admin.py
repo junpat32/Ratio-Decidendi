@@ -1,11 +1,15 @@
 """Admin CLI: python -m ratio.admin <command>.
 
 Commands:
-    create-user <email>        create a login (prompts for password)
-    migrate                    apply pending migrations
+    create-user <email> [--password-env VAR]
+        create a login. Prompts for the password by default; with
+        --password-env, reads it from that environment variable
+        (non-interactive, for scripting against production databases).
+    migrate    apply pending migrations
 """
 
 import getpass
+import os
 import sys
 
 from argon2 import PasswordHasher
@@ -13,12 +17,18 @@ from argon2 import PasswordHasher
 from ratio.db import apply_migrations, connect
 
 
-def create_user(email: str) -> int:
+def create_user(email: str, password_env: str | None = None) -> int:
     email = email.strip().lower()
     if not email or "@" not in email:
         print("Please provide a valid email address.")
         return 2
-    password = getpass.getpass(f"Password for {email}: ")
+    if password_env:
+        password = os.environ.get(password_env)
+        if not password:
+            print(f"Environment variable {password_env} is not set.")
+            return 2
+    else:
+        password = getpass.getpass(f"Password for {email}: ")
     if len(password) < 8:
         print("Password must be at least 8 characters.")
         return 2
@@ -54,10 +64,25 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     command, args = argv[0], argv[1:]
     if command == "create-user":
-        if not args:
-            print("Usage: python -m ratio.admin create-user <email>")
+        email = None
+        password_env = None
+        rest = list(args)
+        while rest:
+            arg = rest.pop(0)
+            if arg == "--password-env":
+                if not rest:
+                    print("--password-env needs a variable name.")
+                    return 2
+                password_env = rest.pop(0)
+            elif email is None:
+                email = arg
+            else:
+                print(f"Unexpected argument: {arg}")
+                return 2
+        if not email:
+            print("Usage: python -m ratio.admin create-user <email> [--password-env VAR]")
             return 2
-        return create_user(args[0])
+        return create_user(email, password_env=password_env)
     if command == "migrate":
         return migrate()
     print(f"Unknown command: {command}")

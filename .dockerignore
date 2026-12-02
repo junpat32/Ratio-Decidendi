@@ -1,0 +1,16 @@
+.env
+.venv
+samples/
+outputs/
+.git
+.gitignore
+Ratio.docx
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+Dockerfile
+.dockerignore
+DEPLOY.md
+README.md
+.python-version

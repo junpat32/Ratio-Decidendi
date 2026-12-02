@@ -6,6 +6,7 @@ migrations are recorded in the schema_migrations table.
 
 import os
 from pathlib import Path
+from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
 
 import psycopg
 from dotenv import load_dotenv
@@ -25,7 +26,17 @@ def database_url() -> str:
 
 
 def connect():
-    return psycopg.connect(database_url(), autocommit=False)
+    url = database_url()
+    # Managed providers (Neon, Supabase, Render) require TLS. If the URL has
+    # no explicit sslmode, default to require for non-local hosts.
+    parsed = urlparse(url)
+    local_hosts = ("localhost", "127.0.0.1", "::1", "host.docker.internal")
+    if parsed.hostname and parsed.hostname not in local_hosts:
+        query = parse_qs(parsed.query)
+        if not any(k.startswith("sslmode") for k in query):
+            query["sslmode"] = ["require"]
+            url = urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
+    return psycopg.connect(url, autocommit=False)
 
 
 def apply_migrations() -> list[str]:
