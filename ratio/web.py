@@ -11,6 +11,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from starlette.middleware.sessions import SessionMiddleware
@@ -47,6 +48,9 @@ from ratio.web_account import router as account_router  # noqa: E402
 
 app.include_router(recall_router)
 app.include_router(account_router)
+
+# installable web app assets (manifest, icons, service worker)
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
@@ -361,7 +365,7 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, title, short_name, subject, topic FROM documents "
+                "SELECT id, title, short_name, subject, topic, my_hook FROM documents "
                 "WHERE id = %s AND user_id = %s",
                 (document_id, user_id),
             )
@@ -423,6 +427,7 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
             "short_name": doc[2],
             "subject": doc[3],
             "topic": doc[4],
+            "my_hook": doc[5],
             "verified_count": verified_count,
             "amber_count": amber_count,
             "status": status,

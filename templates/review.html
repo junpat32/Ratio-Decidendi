@@ -8,6 +8,7 @@
       {% if citation %}<span class="muted"> · {{ citation }}</span>{% endif %}
       {% if court %}<span class="muted"> · {{ court }}</span>{% endif %}
       {% if decision_date %}<span class="muted"> · {{ decision_date }}</span>{% endif %}
+      {% if my_hook %}<p class="note hook-display">My hook: {{ my_hook }}</p>{% endif %}
       <p class="progress-line">
         {{ verified_count }} of {{ fields | length }} verified
         {% if amber_count > 0 %} · {{ amber_count }} to check{% endif %}
@@ -44,6 +45,10 @@
       </label>
       <label style="margin:0; flex:1 1 8rem;">Topic
         <input name="topic" value="{{ topic }}" placeholder="e.g. Trafficking">
+      </label>
+      <label style="margin:0; flex:1 1 12rem;">My hook (memory aid, max 140)
+        <input name="my_hook" value="{{ my_hook }}" maxlength="140"
+               placeholder="e.g. timber licence + judge corrected himself">
       </label>
       <button class="outline" type="submit" style="align-self:end;">Save tags</button>
     </form>

@@ -347,3 +347,127 @@ def test_delete_document_owner_only_and_keeps_attempts(client):
     assert all(a is False for a in cards)  # cards kept but inactive
     assert attempts_after == attempts_before  # history kept
     assert events_after > events_before      # delete itself logged
+
+
+# --- PHASE 1: my hook, drill, hardest cases, PWA --------------------------------
+
+
+def test_hook_editable_by_student_not_demo(client):
+    _make_user("her@uni.edu")
+    _login(client, "her@uni.edu")
+    _upload(client)
+    client.post("/review/1/confirm", follow_redirects=False)
+    r = client.post("/recall/document/1/hook",
+                    data={"my_hook": "timber licence, judge fixed his own judgment"},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        hook = conn.execute("SELECT my_hook FROM documents WHERE id = 1").fetchone()[0]
+    assert hook == "timber licence, judge fixed his own judgment"
+    # over-long hooks truncate to 140
+    client.post("/recall/document/1/hook", data={"my_hook": "x" * 300})
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        hook = conn.execute("SELECT my_hook FROM documents WHERE id = 1").fetchone()[0]
+    assert len(hook) == 140
+
+
+def test_manifest_and_service_worker_served(client):
+    r = client.get("/static/manifest.json")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["name"] == "Ratio"
+    assert body["start_url"] == "/recall"
+    assert body["display"] == "standalone"
+    assert body["theme_color"] == "#1a3a5c"
+    r = client.get("/static/sw.js")
+    assert r.status_code == 200
+    assert b"serviceWorker" in r.content or b"fetch" in r.content
+    r = client.get("/static/icon-192.png")
+    assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def _answer_card(client, card_id, correct_text):
+    client.post(f"/recall/card/{card_id}/submit",
+                data={"typed_answer": correct_text, "hints_used": 0, "latency_ms": 100})
+
+
+def test_hardest_cases_needs_two_attempts(client):
+    _make_user("her@uni.edu")
+    _login(client, "her@uni.edu")
+    _upload(client)
+    client.post("/review/1/confirm", follow_redirects=False)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        card = conn.execute("SELECT id FROM cards WHERE type = 'principle_to_case'").fetchone()
+    # one attempt only: no hardest cases yet
+    _answer_card(client, card[0], "Julasiri Akilmara")
+    r = client.get("/recall")
+    assert b"Hardest cases" not in r.content
+
+
+def test_drill_attempts_leave_state_and_metrics_alone(client):
+    _make_user("her@uni.edu")
+    _login(client, "her@uni.edu")
+    _upload(client)
+    client.post("/review/1/confirm", follow_redirects=False)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        card = conn.execute("SELECT id FROM cards WHERE type = 'principle_to_case'").fetchone()
+        # put the card in a known state: review once (wrong) -> box 1
+    client.post(f"/recall/card/{card[0]}/submit",
+                data={"typed_answer": "nonsense", "hints_used": 0, "latency_ms": 100})
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        state_before = conn.execute(
+            "SELECT box, due_on FROM card_state WHERE card_id = %s", (card[0],)
+        ).fetchone()
+    # drill attempts: correct, mode=drill
+    client.post(f"/recall/card/{card[0]}/submit",
+                data={"typed_answer": "Julasiri Akilmara", "hints_used": 0,
+                      "latency_ms": 100, "mode": "drill"})
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        state_after = conn.execute(
+            "SELECT box, due_on FROM card_state WHERE card_id = %s", (card[0],)
+        ).fetchone()
+        modes = conn.execute(
+            "SELECT mode FROM attempts WHERE card_id = %s ORDER BY id", (card[0],)
+        ).fetchall()
+        first_flags = conn.execute(
+            "SELECT first_attempt, mode FROM attempts WHERE card_id = %s ORDER BY id",
+            (card[0],),
+        ).fetchall()
+    assert state_after == state_before          # card_state untouched
+    assert [m[0] for m in modes] == ["review", "drill"]
+    # the drill attempt is not a first_attempt (excluded from metrics)
+    assert first_flags[-1] == (False, "drill")
+
+
+def test_hardest_cases_and_drill_flow(client):
+    _make_user("her@uni.edu")
+    _login(client, "her@uni.edu")
+    _upload(client)
+    client.post("/review/1/confirm", follow_redirects=False)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        card = conn.execute("SELECT id FROM cards WHERE type = 'principle_to_case'").fetchone()
+    # two attempts: the case now qualifies as hardest (2 attempts, ~50%)
+    _answer_card(client, card[0], "Julasiri Akilmara")
+    _answer_card(client, card[0], "nonsense")
+    r = client.get("/recall")
+    assert b"Hardest cases" in r.content
+    assert b"Drill these" in r.content
+    r = client.get("/recall/drill", follow_redirects=False)
+    assert r.status_code == 303  # redirects into a drill card
+    assert "mode=drill" in r.headers["location"]
+
+
+def test_demo_hook_edit_refused(client):
+    _setup_demo_with_doc(client)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        demo_doc = conn.execute(
+            "SELECT id FROM documents WHERE user_id = (SELECT id FROM users WHERE email = %s)",
+            (DEMO_EMAIL,),
+        ).fetchone()[0]
+    r = client.post(f"/recall/document/{demo_doc}/hook", data={"my_hook": "hacker hook"})
+    assert r.status_code == 403
+    # but demo sees a hook when present
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("UPDATE documents SET my_hook = 'demo visible hook' WHERE id = %s", (demo_doc,))
+    r = client.get(f"/review/{demo_doc}")
+    assert b"demo visible hook" in r.content

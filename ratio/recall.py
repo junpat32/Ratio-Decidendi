@@ -201,10 +201,16 @@ def grade_case_answer(
 
 
 # --- hints ------------------------------------------------------------------------
+# Hint order: 1 initials -> 2 my hook (if present) -> 3 facts -> 4 reveal.
+# Levels are semantic, not positional: hooks shift facts/reveal up one.
+HINT_INITIALS = "initials"
+HINT_HOOK = "my_hook"
+HINT_FACTS = "facts"
+HINT_REVEAL = "reveal"
 
 
 def hint_initials(short_name: str) -> str:
-    """Level 1: 'K___ J_ M___' style initials of the short name."""
+    """'K___ J_ M___' style initials of the short name."""
     words = short_name.split()
     if not words:
         return ""
@@ -217,27 +223,68 @@ def hint_initials(short_name: str) -> str:
     return " ".join(parts)
 
 
-HINT_LEVELS = {1: "initials", 2: "facts_quote", 3: "reveal"}
+def hint_sequence(card_type: str, my_hook: str) -> list[str]:
+    """The hint ladder for a card: semantic levels in order.
+
+    my_hook slots in after initials when present. facts is skipped for
+    facts_to_case cards (the facts are the cue). reveal always last.
+    """
+    seq = [HINT_INITIALS]
+    if my_hook.strip():
+        seq.append(HINT_HOOK)
+    if card_type != "facts_to_case":
+        seq.append(HINT_FACTS)
+    seq.append(HINT_REVEAL)
+    return seq
 
 
-def hint_level_allowed(card_type: str, level: int) -> bool:
-    """Level 2 (the facts quote) is skipped for facts_to_case cards."""
-    if level == 2 and card_type == "facts_to_case":
-        return False
-    return level in HINT_LEVELS
+def hint_after(seq: list[str], current: str) -> str | None:
+    """The next hint in the ladder after `current`, or None at the end."""
+    try:
+        idx = seq.index(current)
+    except ValueError:
+        return seq[0] if seq else None
+    return seq[idx + 1] if idx + 1 < len(seq) else None
+
+
+# Scheduling hint classes: after initials or my hook the card keeps its box;
+# after facts or reveal it drops to box 1.
+SOFT_HINTS = {HINT_INITIALS, HINT_HOOK}
+
+
+def hints_reached(seq: list[str], hints_used: int) -> str | None:
+    """The hint level reached after `hints_used` requests along `seq`."""
+    if hints_used <= 0:
+        return None
+    if hints_used > len(seq):
+        return seq[-1] if seq else None
+    return seq[hints_used - 1]
 
 
 # --- scheduling (Leitner) -----------------------------------------------------------
 
 
-def next_box(box: int, correct: bool, hints_used: int) -> int:
-    """Correct, no hints -> box +1. Correct with hint 1 -> same box.
-    Hint 2+, reveal, or wrong -> box 1."""
-    if not correct or hints_used >= 2:
+def next_box(box: int, correct: bool, hints_used: int, hint_seq: list[str] | None = None) -> int:
+    """Correct, no hints -> box +1. Correct after initials or my hook ->
+    same box. After facts, reveal, or a wrong answer -> box 1.
+
+    hint_seq (the card's ladder) maps hints_used to a semantic level;
+    when absent, the legacy positional rule applies (1 = soft, 2+ = hard).
+    """
+    if not correct:
         return 1
-    if hints_used == 1:
+    if hint_seq is None:
+        if hints_used >= 2:
+            return 1
+        if hints_used == 1:
+            return box
+        return min(box + 1, 5)
+    level = hints_reached(hint_seq, hints_used)
+    if level is None:
+        return min(box + 1, 5)
+    if level in SOFT_HINTS:
         return box
-    return min(box + 1, 5)
+    return 1
 
 
 def gap_days(box: int, exam_date: date | None, today: date | None = None) -> int:

@@ -27,5 +27,45 @@
     <a href="/cases">My cases</a>
   </article>
 {% endif %}
+
+{% if hardest %}
+<article>
+  <h2>Hardest cases</h2>
+  <table>
+    <thead><tr><th>Case</th><th>Recent success</th></tr></thead>
+    <tbody>
+      {% for h in hardest %}
+      <tr>
+        <td>{{ h.short_name }}</td>
+        <td>{{ '%.0f' % (h.rate * 100) }}% ({{ h.correct }}/{{ h.attempts }} last attempts)</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <a href="/recall/drill" role="button" class="outline">Drill these</a>
+  <p class="note">Drills don't change your schedule — they just give the
+  shaky cases more practice.</p>
+</article>
+{% endif %}
+
+<div id="install-tip" style="display:flex; gap:0.75rem; align-items:start; margin-top:1.5rem; border:1px solid var(--ratio-line); border-radius:8px; padding:0.75rem;">
+  <div>
+    <strong>Add Ratio to your home screen</strong>
+    <p class="note" style="margin:0.25rem 0 0;">
+      Android Chrome: menu (⋮) → <em>Add to Home screen</em>.
+      iPhone Safari: Share → <em>Add to Home Screen</em>.
+    </p>
+  </div>
+  <button class="outline" type="button" style="margin-left:auto; font-size:0.8rem;"
+          onclick="localStorage.setItem('ratio_tip_dismissed','1'); document.getElementById('install-tip').remove();">
+    Dismiss
+  </button>
+</div>
+<script>
+  if (localStorage.getItem('ratio_tip_dismissed')) {
+    const t = document.getElementById('install-tip');
+    if (t) t.remove();
+  }
+</script>
 <p class="note"><a href="/recall/progress">See progress</a></p>
 {% endblock %}

@@ -13,9 +13,14 @@ from fastapi.templating import Jinja2Templates
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
 from ratio.recall import (
+    HINT_FACTS,
+    HINT_HOOK,
+    HINT_INITIALS,
+    HINT_REVEAL,
     build_session,
     grade_case_answer,
     hint_initials,
+    hint_sequence,
     next_box,
     next_due,
 )
@@ -71,9 +76,12 @@ def recall_home(request: Request, user_id: int = Depends(require_user)):
         subject = c["subject"] or "Untagged"
         by_subject[subject] = by_subject.get(subject, 0) + 1
     exam_dates = {r[0]: r[1] for r in settings}
+    with connect() as conn:
+        with conn.cursor() as cur:
+            hardest = _hardest_cases(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_home.html",
-        {"by_subject": by_subject, "exam_dates": exam_dates},
+        {"by_subject": by_subject, "exam_dates": exam_dates, "hardest": hardest},
     )
 
 
@@ -93,7 +101,7 @@ def _load_card(cur, card_id: int, user_id: int) -> dict | None:
         """
         SELECT ca.id, ca.document_id, ca.type,
                d.short_name, d.topic, d.subject,
-               bf.value AS cue_value, bf.para_no, bf.para_label
+               bf.value AS cue_value, bf.para_no, bf.para_label, d.my_hook
         FROM cards ca
         JOIN documents d ON d.id = ca.document_id
         JOIN brief_fields bf ON bf.id = ca.cue_field_id
@@ -106,13 +114,14 @@ def _load_card(cur, card_id: int, user_id: int) -> dict | None:
         return None
     keys = [
         "card_id", "document_id", "type", "short_name", "topic", "subject",
-        "cue_value", "para_no", "para_label",
+        "cue_value", "para_no", "para_label", "my_hook",
     ]
     return dict(zip(keys, row))
 
 
 @router.get("/card/{card_id}", response_class=HTMLResponse)
-def recall_card(request: Request, card_id: int, user_id: int = Depends(require_user)):
+def recall_card(request: Request, card_id: int, mode: str = "review",
+                user_id: int = Depends(require_user)):
     with connect() as conn:
         with conn.cursor() as cur:
             card = _load_card(cur, card_id, user_id)
@@ -124,17 +133,19 @@ def recall_card(request: Request, card_id: int, user_id: int = Depends(require_u
     position = ids.index(card_id) + 1 if card_id in ids else 0
     return templates.TemplateResponse(
         request, "recall_card.html",
-        {"card": card, "position": position, "total": len(session_cards)},
+        {"card": card, "position": position, "total": len(session_cards),
+         "mode": "drill" if mode == "drill" else "review"},
     )
 
 
 @router.post("/card/{card_id}/hint")
 def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(require_user)):
+    """level = number of hints requested so far along the ladder."""
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT ca.type, d.short_name, fx.value
+                SELECT ca.type, d.short_name, d.my_hook, fx.value
                 FROM cards ca
                 JOIN documents d ON d.id = ca.document_id
                 LEFT JOIN brief_fields fx ON fx.brief_id = (
@@ -148,12 +159,16 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
             row = cur.fetchone()
     if row is None:
         raise HTTPException(status_code=404)
-    card_type, short_name, facts_value = row
-    if level == 1:
+    card_type, short_name, my_hook, facts_value = row
+    seq = hint_sequence(card_type, my_hook or "")
+    # clamp the requested level onto the ladder
+    level = max(1, min(level, len(seq)))
+    hint = seq[level - 1]
+    if hint == HINT_INITIALS:
         return HTMLResponse(f"Initials: <strong>{hint_initials(short_name or '')}</strong>")
-    if level == 2:
-        if card_type == "facts_to_case":  # the facts are already the cue
-            return HTMLResponse("No extra hint for this card — use Reveal.")
+    if hint == HINT_HOOK:
+        return HTMLResponse(f"Her hook: <em>{(my_hook or '')[:140]}</em>")
+    if hint == HINT_FACTS:
         text = (facts_value or "No facts recorded.")[:220]
         return HTMLResponse(f"Facts: <em>{text}</em>")
     return HTMLResponse(f"Answer: <strong>{short_name or '(no short name set)'}</strong>")
@@ -161,12 +176,16 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
 
 def _record_attempt_and_schedule(
     cur, user_id: int, card_id: int, typed: str, correct: bool, hints_used: int,
-    latency_ms: int,
+    latency_ms: int, mode: str = "review",
 ) -> list[int]:
-    """Insert the attempt, update Leitner state, return remaining session ids."""
+    """Insert the attempt, update Leitner state, return remaining session ids.
+
+    mode='drill': log the attempt but never touch card_state, and never
+    count as a first attempt for metrics (mode is filtered out there).
+    """
     cur.execute(
         """
-        SELECT ca.document_id, d.subject
+        SELECT ca.document_id, d.subject, d.my_hook, ca.type
         FROM cards ca JOIN documents d ON d.id = ca.document_id
         WHERE ca.id = %s AND ca.active AND d.user_id = %s
         """,
@@ -175,7 +194,7 @@ def _record_attempt_and_schedule(
     doc_row = cur.fetchone()
     if doc_row is None:
         raise HTTPException(status_code=404)
-    doc_id, subject = doc_row
+    doc_id, subject, my_hook, card_type = doc_row
 
     cur.execute(
         "SELECT count(*) FROM attempts WHERE card_id = %s AND user_id = %s",
@@ -185,15 +204,23 @@ def _record_attempt_and_schedule(
 
     cur.execute(
         """
-        INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used, latency_ms, first_attempt)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used,
+                              latency_ms, first_attempt, mode)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (card_id, user_id, typed, correct, hints_used, latency_ms, first_attempt),
+        (card_id, user_id, typed, correct, hints_used, latency_ms,
+         first_attempt and mode != "drill", mode),
     )
     log_event(cur, user_id, "attempt", {
         "card_id": card_id, "document_id": doc_id, "correct": correct,
-        "hints_used": hints_used, "first_attempt": first_attempt,
+        "hints_used": hints_used, "first_attempt": first_attempt, "mode": mode,
     })
+
+    if mode == "drill":
+        # drill never changes the schedule; just advance the session
+        cards = _due_cards(cur, user_id)
+        session_cards = build_session(cards)
+        return [c["card_id"] for c in session_cards if c["card_id"] != card_id]
 
     cur.execute(
         "SELECT box FROM card_state WHERE card_id = %s AND user_id = %s",
@@ -201,7 +228,8 @@ def _record_attempt_and_schedule(
     )
     state = cur.fetchone()
     box = state[0] if state else 1
-    new_box = next_box(box, correct, hints_used)
+    hint_seq = hint_sequence(card_type, my_hook or "")
+    new_box = next_box(box, correct, hints_used, hint_seq)
     cur.execute(
         "SELECT exam_date FROM subject_settings WHERE user_id = %s AND subject = %s",
         (user_id, subject or ""),
@@ -232,6 +260,7 @@ def recall_submit(
     typed_answer: str = Form(...),
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
+    mode: str = Form("review"),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -239,7 +268,7 @@ def recall_submit(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT ca.document_id, ca.type, d.short_name, bf.para_no, bf.para_label
+                SELECT ca.document_id, ca.type, d.short_name, bf.para_no, bf.para_label, d.my_hook
                 FROM cards ca
                 JOIN documents d ON d.id = ca.document_id
                 JOIN brief_fields bf ON bf.id = ca.cue_field_id
@@ -250,7 +279,7 @@ def recall_submit(
             row = cur.fetchone()
             if row is None:
                 raise HTTPException(status_code=404)
-            doc_id, card_type, short_name, para_no, para_label = row
+            doc_id, card_type, short_name, para_no, para_label, my_hook = row
             # grade against every case the user has cards for (uniqueness)
             cur.execute(
                 """
@@ -273,7 +302,8 @@ def recall_submit(
                              if c["card_id"] != card_id]
             else:
                 remaining = _record_attempt_and_schedule(
-                    cur, user_id, card_id, typed_answer, correct, hints_used, latency_ms
+                    cur, user_id, card_id, typed_answer, correct, hints_used,
+                    latency_ms, mode="review" if mode != "drill" else "drill"
                 )
         conn.commit()
     return templates.TemplateResponse(
@@ -283,7 +313,7 @@ def recall_submit(
                 "card_id": card_id, "type": card_type,
                 "short_name": short_name,
                 "para_no": para_no, "para_label": para_label,
-                "document_id": doc_id,
+                "document_id": doc_id, "my_hook": my_hook,
             },
             "typed": typed_answer, "correct": correct,
             "next_card": remaining[0] if remaining else None,
@@ -299,6 +329,7 @@ def recall_self_grade(
     card_id: int,
     got_it: str = Form(...),
     hints_used: int = Form(0),
+    mode: str = Form("review"),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -310,7 +341,8 @@ def recall_self_grade(
                              if c["card_id"] != card_id]
             else:
                 remaining = _record_attempt_and_schedule(
-                    cur, user_id, card_id, "", got_it == "true", hints_used, 0
+                    cur, user_id, card_id, "", got_it == "true", hints_used, 0,
+                    mode="review" if mode != "drill" else "drill"
                 )
         conn.commit()
     return RedirectResponse(
@@ -325,8 +357,8 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
             cur.execute(
                 """
                 SELECT to_char(a.at, 'YYYY-MM-DD') AS day,
-                       count(*) FILTER (WHERE a.first_attempt) AS first_total,
-                       count(*) FILTER (WHERE a.first_attempt AND a.correct) AS first_correct
+                       count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill') AS first_total,
+                       count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill' AND a.correct) AS first_correct
                 FROM attempts a
                 WHERE a.user_id = %s
                 GROUP BY 1 ORDER BY 1 DESC LIMIT 14
@@ -341,8 +373,8 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
             cur.execute(
                 """
                 SELECT d.subject, d.topic,
-                       count(*) FILTER (WHERE a.first_attempt) AS first_total,
-                       count(*) FILTER (WHERE a.first_attempt AND a.correct) AS first_correct
+                       count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill') AS first_total,
+                       count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill' AND a.correct) AS first_correct
                 FROM attempts a
                 JOIN cards ca ON ca.id = a.card_id
                 JOIN documents d ON d.id = ca.document_id
@@ -396,6 +428,7 @@ def update_document_meta(
     short_name: str = Form(""),
     subject: str = Form(""),
     topic: str = Form(""),
+    my_hook: str = Form(""),
     user_id: int = Depends(require_write_user),
 ):
     with connect() as conn:
@@ -407,8 +440,113 @@ def update_document_meta(
             if cur.fetchone() is None:
                 raise HTTPException(status_code=404)
             cur.execute(
-                "UPDATE documents SET short_name = %s, subject = %s, topic = %s WHERE id = %s",
-                (short_name.strip(), subject.strip(), topic.strip(), document_id),
+                "UPDATE documents SET short_name = %s, subject = %s, topic = %s, "
+                "my_hook = %s WHERE id = %s",
+                (short_name.strip(), subject.strip(), topic.strip(),
+                 my_hook.strip()[:140], document_id),
             )
         conn.commit()
     return RedirectResponse(f"/review/{document_id}", status_code=303)
+
+
+# --- my hook -------------------------------------------------------------------
+
+
+@router.post("/document/{document_id}/hook")
+def set_my_hook(
+    document_id: int,
+    my_hook: str = Form(""),
+    user_id: int = Depends(require_write_user),
+):
+    """Her own memory aid — never AI-generated. Demo cannot edit."""
+    my_hook = my_hook.strip()[:140]
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM documents WHERE id = %s AND user_id = %s",
+                (document_id, user_id),
+            )
+            if cur.fetchone() is None:
+                raise HTTPException(status_code=404)
+            cur.execute(
+                "UPDATE documents SET my_hook = %s WHERE id = %s",
+                (my_hook, document_id),
+            )
+        conn.commit()
+    return RedirectResponse(f"/review/{document_id}", status_code=303)
+
+
+# --- hardest cases + drill ---------------------------------------------------------
+
+
+def _hardest_cases(cur, user_id: int, limit: int = 5) -> list[dict]:
+    """Cases with the lowest success rate over their last 5 attempts
+    (at least 2 attempts each)."""
+    cur.execute(
+        """
+        WITH case_attempts AS (
+            SELECT a.at, a.correct, ca.document_id
+            FROM attempts a
+            JOIN cards ca ON ca.id = a.card_id
+            WHERE a.user_id = %s
+        ),
+        ranked AS (
+            SELECT document_id, correct,
+                   row_number() OVER (PARTITION BY document_id ORDER BY at DESC) AS rn
+            FROM case_attempts
+        ),
+        last5 AS (
+            SELECT document_id, correct FROM ranked WHERE rn <= 5
+        )
+        SELECT d.id, d.short_name,
+               count(*) AS attempts,
+               count(*) FILTER (WHERE l.correct) AS correct
+        FROM last5 l
+        JOIN documents d ON d.id = l.document_id
+        GROUP BY d.id, d.short_name
+        HAVING count(*) >= 2
+        ORDER BY count(*) FILTER (WHERE l.correct)::float / count(*) ASC, d.id
+        LIMIT %s
+        """,
+        (user_id, limit),
+    )
+    rows = cur.fetchall()
+    return [
+        {"document_id": r[0], "short_name": r[1] or "(unnamed)",
+         "attempts": r[2], "correct": r[3],
+         "rate": (r[3] / r[2]) if r[2] else 0.0}
+        for r in rows
+    ]
+
+
+@router.get("/drill", response_class=HTMLResponse)
+def drill_start(request: Request, user_id: int = Depends(require_user)):
+    """Session over only the hardest cases' cards."""
+    with connect() as conn:
+        with conn.cursor() as cur:
+            hardest = _hardest_cases(cur, user_id)
+            doc_ids = [h["document_id"] for h in hardest]
+            cards = _due_cards(cur, user_id)
+            drill_cards = [c for c in cards if c["document_id"] in doc_ids]
+            if not drill_cards and doc_ids:
+                # nothing due: drill any active card of those cases
+                cur.execute(
+                    """
+                    SELECT ca.id, ca.document_id, ca.type, d.short_name, d.topic, d.subject,
+                           bf.value AS cue_value, bf.para_no, bf.para_label
+                    FROM cards ca
+                    JOIN documents d ON d.id = ca.document_id
+                    JOIN brief_fields bf ON bf.id = ca.cue_field_id
+                    WHERE d.user_id = %s AND ca.active
+                      AND ca.document_id = ANY(%s) AND bf.value <> ''
+                    """,
+                    (user_id, doc_ids),
+                )
+                keys = ["card_id", "document_id", "type", "short_name", "topic",
+                        "subject", "cue_value", "para_no", "para_label"]
+                drill_cards = [dict(zip(keys, r)) for r in cur.fetchall()]
+    if not drill_cards:
+        return templates.TemplateResponse(
+            request, "recall_done.html", {"total": 0}
+        )
+    return RedirectResponse(f"/recall/card/{drill_cards[0]['card_id']}?mode=drill", status_code=303)

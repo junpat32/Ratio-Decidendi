@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Recall card — Ratio{% endblock %}
 {% block content %}
-<h1>Recall</h1>
+<h1>Recall{% if mode == "drill" %} <span class="pill pill-amber">Drill</span>{% endif %}</h1>
 {% if total %}
 <p class="progress-line">Card {{ position }} of {{ total }} {% if card.topic %} · {{ card.topic }}{% endif %}</p>
 {% endif %}
@@ -36,6 +36,7 @@
 
   {% if card.type == 'case_to_principle' %}
   <form method="post" action="/recall/card/{{ card.card_id }}/self-grade" id="self-grade-form">
+    <input type="hidden" name="mode" value="{{ mode }}">
     <input type="hidden" name="hints_used" id="hints_used" value="0">
     <input type="hidden" name="got_it" id="got_it" value="true">
     <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
@@ -49,6 +50,7 @@
   </form>
   {% else %}
   <form method="post" action="/recall/card/{{ card.card_id }}/submit" id="answer-form">
+    <input type="hidden" name="mode" value="{{ mode }}">
     <input type="hidden" name="hints_used" id="hints_used" value="0">
     <input type="hidden" name="latency_ms" id="latency_ms" value="0">
     <label for="typed_answer">Your answer — the case name</label>
@@ -67,7 +69,7 @@
     const cardType = '{{ card.type }}';
 
     function nextHint() {
-      // facts_to_case skips level 2 (the facts are the cue)
+      // the server walks the ladder: initials -> my hook -> facts -> reveal
       const level = hints + 1;
       getHint(level);
       hints = level;

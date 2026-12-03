@@ -1,5 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Result — Ratio{% endblock %}
+{% block title %}Result — Ratio
+{% if request.session.get('role') != 'demo' and not card.my_hook %}
+<hr>
+<details>
+  <summary class="note">Add a hook to remember this case</summary>
+  <form method="post" action="/recall/document/{{ card.document_id }}/hook">
+    <label>Your own memory aid (max 140 characters)
+      <input name="my_hook" maxlength="140"
+             placeholder="e.g. timber licence + judge corrected himself">
+    </label>
+    <button class="outline" type="submit">Save hook</button>
+  </form>
+  <p class="note">Hooks are yours — never AI-generated. They appear as a hint
+  between the initials and the facts.</p>
+</details>
+{% endif %}
+{% endblock %}
 {% block content %}
 <h1>{{ 'Correct' if correct else 'Not quite' }}</h1>
 <article>
@@ -24,5 +40,21 @@
 {% else %}
 <article><p>Session done — well done.</p></article>
 <a href="/recall" role="button">Back to recall home</a>
+{% endif %}
+
+{% if request.session.get('role') != 'demo' and not card.my_hook %}
+<hr>
+<details>
+  <summary class="note">Add a hook to remember this case</summary>
+  <form method="post" action="/recall/document/{{ card.document_id }}/hook">
+    <label>Your own memory aid (max 140 characters)
+      <input name="my_hook" maxlength="140"
+             placeholder="e.g. timber licence + judge corrected himself">
+    </label>
+    <button class="outline" type="submit">Save hook</button>
+  </form>
+  <p class="note">Hooks are yours — never AI-generated. They appear as a hint
+  between the initials and the facts.</p>
+</details>
 {% endif %}
 {% endblock %}

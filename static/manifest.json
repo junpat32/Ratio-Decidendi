@@ -1,0 +1,13 @@
+{
+  "name": "Ratio",
+  "short_name": "Ratio",
+  "description": "Case briefs with quotes the app checks itself.",
+  "start_url": "/recall",
+  "display": "standalone",
+  "background_color": "#1a3a5c",
+  "theme_color": "#1a3a5c",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -384,11 +384,47 @@ def test_hint_levels(client):
         facts_card = conn.execute("SELECT id FROM cards WHERE type = 'facts_to_case'").fetchone()
     r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 1})
     assert b"J_______ A_______" in r.content  # initials of Julasiri Akilmara
+    r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 2})
+    assert b"Facts:" in r.content  # no hook: level 2 is the facts
     r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 3})
     assert b"Julasiri" in r.content  # reveal
-    # level 2 skipped for facts cards
+    # facts card with no hook: initials -> reveal (facts skipped)
     r = client.post(f"/recall/card/{facts_card[0]}/hint", data={"level": 2})
-    assert b"No extra hint" in r.content
+    assert b"Julasiri" in r.content  # level 2 is the reveal
+
+
+def test_hint_order_with_hook(client):
+    _confirm(client)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        card = conn.execute("SELECT id FROM cards WHERE type = 'principle_to_case'").fetchone()
+        conn.execute(
+            "UPDATE documents SET my_hook = 'timber licence, judge fixed his own judgment' WHERE id = 1"
+        )
+    # ladder: initials -> my hook -> facts -> reveal
+    r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 2})
+    assert b"timber licence" in r.content
+    r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 3})
+    assert b"Facts:" in r.content
+    r = client.post(f"/recall/card/{card[0]}/hint", data={"level": 4})
+    assert b"Answer:" in r.content
+
+
+def test_box_rules_after_hook_hint(client):
+    """Correct after initials OR my hook keeps the box; after facts/reveal
+    the card drops to box 1."""
+    from ratio.recall import hint_sequence, next_box
+
+    seq_with_hook = hint_sequence("principle_to_case", "some hook")
+    assert seq_with_hook == ["initials", "my_hook", "facts", "reveal"]
+    assert next_box(4, True, 1, seq_with_hook) == 4   # after initials: same box
+    assert next_box(4, True, 2, seq_with_hook) == 4   # after my hook: same box
+    assert next_box(4, True, 3, seq_with_hook) == 1   # after facts: box 1
+    assert next_box(4, True, 4, seq_with_hook) == 1   # after reveal: box 1
+    assert next_box(4, True, 0, seq_with_hook) == 5   # no hints: +1
+
+    seq_no_hook = hint_sequence("principle_to_case", "")
+    assert seq_no_hook == ["initials", "facts", "reveal"]
+    assert next_box(4, True, 2, seq_no_hook) == 1     # no hook: level 2 = facts
 
 
 def test_exam_date_caps_next_due(client):
