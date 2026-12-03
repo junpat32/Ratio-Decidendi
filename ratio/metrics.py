@@ -76,3 +76,46 @@ def grader_override_rate(cur, user_id: int) -> dict:
         "overridden_to_correct": to_correct,
         "overridden_to_wrong": to_wrong,
     }
+
+
+def calibration(cur, user_id: int) -> list[dict]:
+    """For each confidence level: how often she was actually right."""
+    cur.execute(
+        """
+        SELECT a.confidence,
+               count(*) AS total,
+               count(*) FILTER (WHERE a.correct) AS correct
+        FROM attempts a
+        JOIN users u ON u.id = a.user_id
+        WHERE a.user_id = %s AND u.role <> 'demo'
+          AND a.confidence IS NOT NULL AND a.mode <> 'drill'
+        GROUP BY 1 ORDER BY 1
+        """,
+        (user_id,),
+    )
+    return [
+        {"confidence": r[0], "total": r[1], "correct": r[2],
+         "rate": (r[2] / r[1]) if r[1] else 0.0}
+        for r in cur.fetchall()
+    ]
+
+
+def sure_wrong_cards(cur, user_id: int, limit: int = 10) -> list[dict]:
+    """Cards she got wrong while 'Sure' — the overconfidence list."""
+    cur.execute(
+        """
+        SELECT ca.id, d.short_name, ca.type, a.at
+        FROM attempts a
+        JOIN cards ca ON ca.id = a.card_id
+        JOIN documents d ON d.id = ca.document_id
+        JOIN users u ON u.id = a.user_id
+        WHERE a.user_id = %s AND u.role <> 'demo'
+          AND a.overconfident AND a.mode <> 'drill'
+        ORDER BY a.at DESC LIMIT %s
+        """,
+        (user_id, limit),
+    )
+    return [
+        {"card_id": r[0], "short_name": r[1] or "(unnamed)", "type": r[2],
+         "at": r[3]} for r in cur.fetchall()
+    ]

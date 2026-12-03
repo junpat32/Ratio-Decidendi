@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
 from ratio.grader import DEMO_DAILY_CAP, demo_calls_today
+from ratio.recall import CONFIDENCE_LEVELS
 from ratio.recall import (
     HINT_FACTS,
     HINT_HOOK,
@@ -182,7 +183,7 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
 def _record_attempt_and_schedule(
     cur, user_id: int, card_id: int, typed: str, correct: bool, hints_used: int,
     latency_ms: int, mode: str = "review", ai_decision: bool | None = None,
-    overridden: bool = False,
+    overridden: bool = False, confidence: str | None = None,
 ) -> list[int]:
     """Insert the attempt, update Leitner state, return remaining session ids.
 
@@ -208,16 +209,20 @@ def _record_attempt_and_schedule(
     )
     first_attempt = cur.fetchone()[0] == 0
 
+    from ratio.recall import is_overconfident
+
+    overconfident = is_overconfident(correct, confidence)
     cur.execute(
         """
         INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used,
                               latency_ms, first_attempt, mode,
-                              ai_decision, final_decision, overridden)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              ai_decision, final_decision, overridden,
+                              confidence, overconfident)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (card_id, user_id, typed, correct, hints_used, latency_ms,
          first_attempt and mode != "drill", mode,
-         ai_decision, correct, overridden),
+         ai_decision, correct, overridden, confidence, overconfident),
     )
     log_event(cur, user_id, "attempt", {
         "card_id": card_id, "document_id": doc_id, "correct": correct,
@@ -237,7 +242,7 @@ def _record_attempt_and_schedule(
     state = cur.fetchone()
     box = state[0] if state else 1
     hint_seq = hint_sequence(card_type, my_hook or "")
-    new_box = next_box(box, correct, hints_used, hint_seq)
+    new_box = next_box(box, correct, hints_used, hint_seq, confidence)
     cur.execute(
         "SELECT exam_date FROM subject_settings WHERE user_id = %s AND subject = %s",
         (user_id, subject or ""),
@@ -269,6 +274,7 @@ def recall_submit(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -311,7 +317,8 @@ def recall_submit(
             else:
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, typed_answer, correct, hints_used,
-                    latency_ms, mode="review" if mode != "drill" else "drill"
+                    latency_ms, mode="review" if mode != "drill" else "drill",
+                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
                 )
         conn.commit()
     return templates.TemplateResponse(
@@ -338,6 +345,7 @@ def recall_self_grade(
     got_it: str = Form(...),
     hints_used: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -350,7 +358,8 @@ def recall_self_grade(
             else:
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, "", got_it == "true", hints_used, 0,
-                    mode="review" if mode != "drill" else "drill"
+                    mode="review" if mode != "drill" else "drill",
+                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
                 )
         conn.commit()
     return RedirectResponse(
@@ -397,13 +406,16 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                  "rate": (r[3] / r[2]) if r[2] else 0.0}
                 for r in cur.fetchall()
             ]
-    from ratio.metrics import grader_override_rate
+    from ratio.metrics import calibration, grader_override_rate, sure_wrong_cards
     with connect() as conn:
         with conn.cursor() as cur:
             override = grader_override_rate(cur, user_id)
+            calib = calibration(cur, user_id)
+            sure_wrong = sure_wrong_cards(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_progress.html",
-        {"by_day": by_day, "by_topic": by_topic, "grader": override},
+        {"by_day": by_day, "by_topic": by_topic, "grader": override,
+         "calibration": calib, "sure_wrong": sure_wrong},
     )
 
 
@@ -583,6 +595,7 @@ def recall_ai_grade(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     """AI grading of a case_to_principle answer against the ratio elements.
@@ -654,7 +667,7 @@ def recall_ai_grade(
                 "elements": elements, "grades": grades,
                 "score": total, "count": count,
                 "hints_used": hints_used, "latency_ms": latency_ms,
-                "mode": mode, "fallback_reason": None,
+                "mode": mode, "fallback_reason": None, "confidence": confidence,
             },
         )
 
@@ -675,6 +688,7 @@ def recall_ai_grade(
             "score": 0, "count": 0,
             "hints_used": hints_used, "latency_ms": latency_ms,
             "mode": mode, "fallback_reason": fallback_reason,
+            "confidence": confidence,
             "self_grade_remaining": remaining,
         },
     )
@@ -690,6 +704,7 @@ def recall_final_decision(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     """Scheduling uses her final decision; overrides are logged."""
@@ -710,6 +725,7 @@ def recall_final_decision(
                     hints_used, latency_ms,
                     mode="review" if mode != "drill" else "drill",
                     ai_decision=ai_dec, overridden=overridden,
+                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
                 )
         conn.commit()
     return RedirectResponse(

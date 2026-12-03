@@ -43,6 +43,13 @@
       <label for="typed_answer">State the principle in your own words (at least 5 words)</label>
       <textarea name="typed_answer" id="typed_answer" rows="3" required
                 placeholder="e.g. A court is functus officio only once the order is sealed..."></textarea>
+      <label>How confident are you?
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess" required> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure" checked> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
       <div class="card-actions">
         <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
         <button type="submit">Submit</button>
@@ -85,6 +92,13 @@
       <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
       <div id="reveal-zone" hidden>
         <div id="hint-zone"></div>
+      <label>How confident are you?
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess" required> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure" checked> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
         <button class="outline" type="button" onclick="getHint(1)">Hint (initials)</button>
         <hr>
         <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
@@ -100,6 +114,13 @@
     <label for="typed_answer">Your answer — the case name</label>
     <input type="text" name="typed_answer" id="typed_answer" required autocomplete="off"
            placeholder="e.g. Julasiri Akilmara">
+      <label>How confident are you?
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess" required> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure" checked> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
     <div class="card-actions">
       <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
       <button type="submit">Submit</button>

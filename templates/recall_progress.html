@@ -41,6 +41,42 @@
   </tbody>
 </table>
 {% endif %}
+
+<h2>Calibration</h2>
+{% if calibration %}
+<table>
+  <thead><tr><th>You said</th><th>Answers</th><th>Actually right</th></tr></thead>
+  <tbody>
+    {% for c in calibration %}
+    <tr>
+      <td>
+        {% if c.confidence == 'guess' %}Guess
+        {% elif c.confidence == 'unsure' %}Unsure
+        {% else %}Sure{% endif %}
+      </td>
+      <td>{{ c.total }}</td>
+      <td>{{ '%.0f' % (c.rate * 100) }}%</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="note">A well-calibrated student is right more often when 'Sure' than
+when 'Guessing'. If 'Sure' isn't your best row, trust it less.</p>
+{% else %}
+<p class="note">No confidence data yet — pick Guess / Unsure / Sure when you
+answer a card.</p>
+{% endif %}
+
+{% if sure_wrong %}
+<h2>Wrong while 'Sure'</h2>
+<ul>
+  {% for w in sure_wrong %}
+  <li>{{ w.short_name }} · {{ w.type | replace('_', ' ') }} ·
+    <a href="/recall/card/{{ w.card_id }}">review this card</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 <h2>AI grader</h2>
 {% if grader.ai_graded %}
 <p>{{ grader.ai_graded }} answers AI-graded · {{ grader.overridden }} overridden
