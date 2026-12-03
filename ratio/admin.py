@@ -87,12 +87,18 @@ def seed_demo(from_email: str, doc_ids: list[int]) -> int:
             docs = []
             for doc_id in doc_ids:
                 cur.execute(
-                    "SELECT id, source_type FROM documents WHERE id = %s AND user_id = %s",
+                    "SELECT id, source_type, kind FROM documents WHERE id = %s AND user_id = %s",
                     (doc_id, owner_id),
                 )
                 row = cur.fetchone()
                 if row is None:
                     print(f"Document {doc_id}: not found for {from_email}.")
+                    return 1
+                if row[2] == "slides":
+                    print(
+                        f"Document {doc_id} is a lecture deck. Slide decks are "
+                        "private to their owner and are never seeded into demo."
+                    )
                     return 1
                 if row[1] != "public":
                     print(

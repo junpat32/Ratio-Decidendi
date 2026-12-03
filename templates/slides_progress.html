@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Extracting slides — Ratio{% endblock %}
+{% block content %}
+<h1>Reading your deck…</h1>
+<div id="status" hx-get="/slides/status/{{ document_id }}"
+     hx-trigger="load, every 3s" hx-swap="innerHTML">
+  <p class="status-processing">Working…</p>
+</div>
+<p class="note">Extraction takes a few seconds per slide.</p>
+<script>
+  document.body.addEventListener('slides-ready', () => {
+    window.location = '/slides/review/{{ document_id }}';
+  });
+</script>
+{% endblock %}

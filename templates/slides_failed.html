@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Extraction failed — Ratio{% endblock %}
+{% block content %}
+<article style="border-color: var(--ratio-red);">
+  <h2><span class="pill pill-red">Failed</span> Extraction didn't finish</h2>
+  <p>{{ error }}</p>
+  <form method="post" action="/slides/retry/{{ document_id }}">
+    <button type="submit">Retry</button>
+  </form>
+</article>
+{% endblock %}

@@ -14,6 +14,8 @@ from ratio.db import connect, log_event
 templates = Jinja2Templates(directory="templates")
 from ratio.features import confidence_enabled_jinja  # noqa: E402
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
+from ratio.features import slides_enabled  # noqa: E402
+templates.env.globals["slides_enabled"] = slides_enabled
 
 
 router = APIRouter()

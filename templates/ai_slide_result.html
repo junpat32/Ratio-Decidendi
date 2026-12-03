@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Result — Ratio{% endblock %}
+{% block content %}
+<h1>{{ 'Correct' if correct else 'Not quite' if correct is not none else 'Check your answer' }}</h1>
+
+<article>
+  {% if fallback_reason %}
+    <p class="note">{{ fallback_reason }}</p>
+    <p>Your answer: <em>{{ typed }}</em></p>
+    <form method="post" action="/recall/card/{{ card.card_id }}/final-decision-slide">
+      <input type="hidden" name="typed_answer" value="{{ typed }}">
+      <input type="hidden" name="hints_used" value="{{ hints_used }}">
+      <input type="hidden" name="latency_ms" value="{{ latency_ms }}">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="confidence" value="{{ confidence or '' }}">
+      <input type="hidden" name="ai_decision" value="">
+      <button class="outline" name="final" value="correct">I was right</button>
+      <button class="outline" name="final" value="wrong">I was wrong</button>
+    </form>
+  {% else %}
+    {% if correct %}<span class="pill pill-green">Covered it</span>
+    {% else %}<span class="pill pill-amber">Partly covered</span>{% endif %}
+    <p>Your answer: <em>{{ typed }}</em></p>
+    <h2>From the slide</h2>
+    <p class="judgment-text">{{ card.answer_value }}</p>
+    {% set g = grades.get('1') %}
+    {% if g == 'covered' %}<p><span class="pill pill-green">✓ Covered</span></p>
+    {% elif g == 'partly' %}<p><span class="pill pill-amber">½ Partly</span></p>
+    {% else %}<p><span class="pill pill-red">✗ Missing</span></p>{% endif %}
+    <form method="post" action="/recall/card/{{ card.card_id }}/final-decision-slide">
+      <input type="hidden" name="typed_answer" value="{{ typed }}">
+      <input type="hidden" name="hints_used" value="{{ hints_used }}">
+      <input type="hidden" name="latency_ms" value="{{ latency_ms }}">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="confidence" value="{{ confidence or '' }}">
+      <input type="hidden" name="ai_decision" value="{{ 'true' if correct else 'false' }}">
+      <p class="note">Do you agree with this marking?</p>
+      <button name="final" value="correct">I was right</button>
+      <button class="outline" name="final" value="wrong">I was wrong</button>
+    </form>
+  {% endif %}
+</article>
+
+{% if request.session.get('role') != 'demo' and not card.my_hook %}
+<details>
+  <summary class="note">Add a hook to remember this</summary>
+  <form method="post" action="/recall/document/{{ card.document_id }}/hook">
+    <label>Your own memory aid (max 140 characters)
+      <input name="my_hook" maxlength="140">
+    </label>
+    <button class="outline" type="submit">Save hook</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

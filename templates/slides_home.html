@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Slides — Ratio{% endblock %}
+{% block content %}
+<h1>Lecture slides</h1>
+{% if not decks %}
+<article>
+  <h2>No decks yet</h2>
+  <p>Upload a lecture deck (text-based PDF) and Ratio extracts the rules,
+  definitions, statutes and case mentions — every item quoted from the
+  slide it came from.</p>
+  <a href="/slides/upload" role="button">Upload a deck</a>
+</article>
+{% else %}
+<a href="/slides/upload" role="button" class="outline">Upload another deck</a>
+<table>
+  <thead><tr><th>Deck</th><th>Subject / topic</th><th>Lecture</th><th>Items</th><th></th></tr></thead>
+  <tbody>
+    {% for d in decks %}
+    <tr>
+      <td><a href="/slides/review/{{ d.id }}">{{ d.title }}</a></td>
+      <td class="note">{{ d.subject or '—' }} / {{ d.topic or '—' }}</td>
+      <td class="note">{{ d.lecture_date or '—' }}</td>
+      <td>{{ d.items }}</td>
+      <td><a href="/slides/review/{{ d.id }}">Open</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
