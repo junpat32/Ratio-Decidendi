@@ -1,124 +1,135 @@
 # Deploying Ratio to Render (Docker) with Neon Postgres
 
-Follow these steps in order. Nothing here is automated — you push, click
-and paste. Total time: about 30 minutes, most of it waiting on builds.
-
-The app refuses to start in production without `SESSION_SECRET`, listens
-on `$PORT`, runs migrations at startup, and exposes `GET /healthz` for
-Render's health check.
+Follow these steps in order. Total time: about 30 minutes, most of it
+waiting on builds. The app refuses to start in production without
+`SESSION_SECRET`, runs migrations at startup (all 8: users/documents/
+paragraphs/briefs/brief_fields, events/llm_calls, recall trainer cards,
+history-preserving card lifecycle, demo + feedback, cards-survive-delete,
+hooks + drill, ratio elements for AI grading), and exposes `GET /healthz`.
 
 ## a) Push to a private GitHub repo
 
 ```bash
 cd "C:\Users\Patrick Wong\Desktop\Coding Files\Ratio Decidendi"
+git init -b main                      # only if not already a repo
+git add -A
+git commit -m "Ratio"
 git remote add origin git@github.com:YOUR_USERNAME/ratio.git
 git push -u origin main
 ```
 
-Create the repo first on github.com (Private). `.env`, `samples/` and
-`outputs/` are gitignored, so no secrets or judgments are pushed.
-Note: the extraction cache lives in `outputs/.cache/` and is NOT pushed —
-the first extraction on Render will be a fresh LLM call.
+Create the **Private** repo first on github.com. `.env`, `samples/`,
+`outputs/` and `Ratio.docx` are gitignored, so no secrets or judgments
+are pushed. The extraction cache (`outputs/.cache/`) is not pushed —
+the first extraction on Render is a fresh LLM call.
 
 ## b) Create the Neon database
 
 1. Sign up at https://neon.com (free tier).
 2. **New Project** → name `ratio`. Pick the **Singapore (ap-southeast-1)**
-   region if offered (lowest latency from Malaysia; any region works).
-3. On the project dashboard, open **Connection string** and copy the
-   pooled connection string (it ends with `-pooler` and includes
-   `?sslmode=require`). It looks like:
+   region if offered.
+3. Copy the **pooled** connection string (ends `-pooler`, includes
+   `?sslmode=require`):
    `postgresql://user:password@ep-ratio-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`
-4. Keep it for step d. Treat it like a password.
+4. Treat it like a password; you'll paste it into Render.
 
 ## c) Create the Render Web Service
 
-1. Sign up at https://render.com (free plan is enough to start).
-2. **New + → Web Service** → connect your `ratio` GitHub repo.
+1. Sign up at https://render.com.
+2. **New + → Web Service** → connect the `ratio` repo.
 3. Settings:
-   - **Name**: `ratio`
-   - **Region**: Singapore if offered
-   - **Branch**: `main`
-   - **Runtime**: Docker (Render detects the `Dockerfile` automatically —
-     confirm it shows "Docker" and leave the Dockerfile path and build
-     command empty)
+   - **Name**: `ratio` · **Region**: Singapore if offered · **Branch**: `main`
+   - **Runtime**: Docker (auto-detected from the Dockerfile; leave the
+     Dockerfile path and build command empty)
    - **Instance type**: Free
    - **Health check path**: `/healthz`
 4. Add the environment variables (below) under **Environment**.
-5. **Create Web Service**. First build takes ~3–5 minutes.
-6. When it's live, your URL is `https://ratio.onrender.com` (or the name
-   you chose). Visit `/healthz` — it should show `{"status":"ok"}`.
+5. **Create Web Service** (first build ~3–5 min).
+6. When live, your URL is `https://ratio.onrender.com`; `/healthz` should
+   show `{"status":"ok"}`.
 
-## d) Environment variables to set on Render
+## d) Environment variables to set on Render (values NOT shown here)
 
-| Variable | Value | Notes |
-|---|---|---|
-| `APP_ENV` | `production` | turns on secure cookies and the secret check |
-| `SESSION_SECRET` | generate a new one | **must be newly generated** — see below |
-| `DATABASE_URL` | the Neon connection string from step b | keep `?sslmode=require` |
-| `LLM_BASE_URL` | your ILMU API base URL | same value as your local `.env` |
-| `LLM_API_KEY` | your ILMU API key | same value as your local `.env` |
-| `LLM_MODEL` | `ilmu-glm-5.3` | same as local |
+| Variable | Notes |
+|---|---|
+| `APP_ENV` | must be exactly `production` |
+| `SESSION_SECRET` | **generate a new one**: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `DATABASE_URL` | the Neon pooled connection string from step b |
+| `LLM_BASE_URL` | your ILMU API base URL (same as local `.env`) |
+| `LLM_API_KEY` | your ILMU API key (same as local `.env`) |
+| `LLM_MODEL` | `ilmu-glm-5.3` |
+| `GRADER_REASONING_EFFORT` | optional; default `low` — reasoning effort for the AI grader only |
 
-Generate the session secret on your machine and paste the output:
+Unset variables stay unset; nothing else is needed.
 
-```
-.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+## e) Create her account against the production database
 
-Optional: `LLM_REASONING_EFFORT=low` (about 3–4× faster extraction, but one
-judgment lost 2 verified fields in testing — recommend leaving it unset).
-
-Do NOT set `RATIO_*` or anything else; unset variables stay unset.
-
-## e) Create her account against the Neon database
-
-Run from the project folder on your machine (this talks to Neon directly —
-no need to exec into the container):
+Run from the project folder on your machine (talks to Neon directly):
 
 ```bash
 # PowerShell
-$env:DATABASE_URL = "postgresql://...your-neon-string..."
+$env:DATABASE_URL = "postgresql://...neon-string..."
 $env:NEW_USER_PASSWORD = "her-password-at-least-8-chars"
 .venv\Scripts\python -m ratio.admin create-user her-email@uni.edu --password-env NEW_USER_PASSWORD
 
 # Git Bash
 DATABASE_URL="postgresql://...neon-string..." \
 NEW_USER_PASSWORD="her-password" \
-.venv\Scripts\python -m ratio.admin create-user her-email@uni.edu --password-env NEW_USER_PASSWORD
+.venv/Scripts/python -m ratio.admin create-user her-email@uni.edu --password-env NEW_USER_PASSWORD
 ```
 
-For coursemates later: repeat with their email. (Migrations are applied by
-the container at startup, so the tables exist by the time you run this.)
-
-To verify her login without a browser:
+Migrations have already run (the container runs them at startup), so the
+tables exist. Repeat for coursemates. Verify a login without a browser:
 `curl -s -o NUL -w "%{http_code}" -X POST https://ratio.onrender.com/login -d "email=...&password=..."` → expect `303`.
 
-## f) Upgrading to Starter later
+## f) Mark public documents and seed the demo account
 
-Free instances sleep after ~15 minutes of no traffic, which makes the
-first page load slow (~30–60 s) — fine while she's the only user, bad for
-judging day.
+Only documents with `source_type = 'public'` can be seeded into the demo
+account. After she uploads and confirms a public judgment (e.g. from the
+e-Judgment Portal):
 
-To upgrade: Render dashboard → your `ratio` service → **Settings →
-Instance type → Starter** ($7/month). It redeploys automatically; no code
-or env changes needed. Do this before the demo video / judging day so the
-app never sleeps, and consider it part of the "never break on judging day"
-budget.
+```bash
+# mark a document public (find ids with: SELECT id, title FROM documents;)
+DATABASE_URL="postgresql://...neon-string..." \
+.venv/Scripts/python -c "import psycopg, os; \
+    psycopg.connect(os.environ['DATABASE_URL'], autocommit=True).execute( \
+    \"UPDATE documents SET source_type = 'public' WHERE id = <ID>\")"
+
+# seed the shared demo account (copies docs, paragraphs, briefs, fields,
+# cards and ratio elements)
+DATABASE_URL="postgresql://...neon-string..." \
+.venv/Scripts/python -m ratio.admin seed-demo --from her-email@uni.edu --doc <ID> [--doc <ID2> ...]
+```
+
+The login page's "Try the demo" button then signs judges in read-only.
+
+## g) Reading feedback
+
+```bash
+DATABASE_URL="postgresql://...neon-string..." \
+.venv/Scripts/python -m ratio.admin feedback
+```
+
+Lists every "Something wrong?" report, newest first.
+
+## h) Upgrading to Starter
+
+Free instances sleep after ~15 min of no traffic (slow first load, ~30–60 s).
+Before judging day: Render dashboard → `ratio` → **Settings → Instance
+type → Starter** ($7/month). Redeploys automatically; no code or env
+changes. Budget for this under "never break on judging day".
 
 ## Troubleshooting
 
-- **Deploy fails with "SESSION_SECRET must be set"** — you forgot the env
-  var, or `APP_ENV` isn't exactly `production`.
-- **`/healthz` returns 503 `{"status":"db-down"}`** — the Neon string is
-  wrong, or the database was suspended (free tier auto-suspends; it wakes
-  on connection).
-- **Upload of a known-good PDF fails** — check the Render logs; the most
-  common cause is an LLM auth problem (bad `LLM_API_KEY`).
-- **Extraction takes ~60 s** — that's the model's reasoning time at the
-  default effort; expected. The page polls every 3 s and opens the brief
-  when done.
-- **Local container test**: `docker build -t ratio-app .` then run with
-  `APP_ENV=production`, `DATABASE_URL`, `SESSION_SECRET`, `LLM_*` env vars
-  and `-p 8000:8000`; in Git Bash use `MSYS_NO_PATHCONV=1` before `docker
-  run -v ...` to avoid path mangling of bind mounts.
+- **"SESSION_SECRET must be set"** — the env var is missing, or `APP_ENV`
+  isn't exactly `production`.
+- **`/healthz` 503 `{"status":"db-down"}`** — wrong Neon string, or the
+  free-tier database auto-suspended (it wakes on connection).
+- **Upload of a known-good PDF fails** — check Render logs; usually LLM
+  auth (`LLM_API_KEY`).
+- **Extraction ~60 s** — normal model reasoning time at default effort;
+  the page polls and opens the brief when done.
+- **Local container test**: `docker build -t ratio-app .`, then run with
+  `APP_ENV=production`, `DATABASE_URL`, `SESSION_SECRET`, `LLM_*` and
+  `-p 8000:8000`; in Git Bash prefix `docker run -v ...` with
+  `MSYS_NO_PATHCONV=1` to stop path mangling of bind mounts.

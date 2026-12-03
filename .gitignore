@@ -7,3 +7,4 @@ outputs/
 .pytest_cache/
 .env.backup
 docker-compose.yml
+Ratio.docx

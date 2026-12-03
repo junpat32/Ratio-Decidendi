@@ -17,6 +17,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY ratio/ ratio/
 COPY templates/ templates/
 COPY migrations/ migrations/
+COPY static/ static/
 RUN uv sync --frozen --no-dev
 
 # non-root user
