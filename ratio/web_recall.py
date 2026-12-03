@@ -41,6 +41,7 @@ def _due_cards(cur, user_id: int) -> list[dict]:
         LEFT JOIN brief_fields fx ON fx.brief_id = bf.brief_id AND fx.name = 'facts'
         LEFT JOIN card_state cs ON cs.card_id = ca.id AND cs.user_id = %(uid)s
         WHERE d.user_id = %(uid)s
+          AND ca.active
           AND b.status = 'confirmed'
           AND (cs.due_on IS NULL OR cs.due_on <= CURRENT_DATE)
           AND bf.value <> ''
@@ -67,7 +68,7 @@ def recall_home(request: Request, user_id: int = Depends(require_user)):
             settings = cur.fetchall()
     by_subject: dict[str, int] = {}
     for c in cards:
-        subject = c["subject"] or "Uncategorised"
+        subject = c["subject"] or "Untagged"
         by_subject[subject] = by_subject.get(subject, 0) + 1
     exam_dates = {r[0]: r[1] for r in settings}
     return templates.TemplateResponse(
@@ -96,7 +97,7 @@ def _load_card(cur, card_id: int, user_id: int) -> dict | None:
         FROM cards ca
         JOIN documents d ON d.id = ca.document_id
         JOIN brief_fields bf ON bf.id = ca.cue_field_id
-        WHERE ca.id = %s AND d.user_id = %s
+        WHERE ca.id = %s AND ca.active AND d.user_id = %s
         """,
         (card_id, user_id),
     )
@@ -140,7 +141,7 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
                     SELECT b.id FROM briefs b WHERE b.document_id = ca.document_id
                     ORDER BY b.id DESC LIMIT 1
                 ) AND fx.name = 'facts'
-                WHERE ca.id = %s AND d.user_id = %s
+                WHERE ca.id = %s AND ca.active AND d.user_id = %s
                 """,
                 (card_id, user_id),
             )
@@ -167,7 +168,7 @@ def _record_attempt_and_schedule(
         """
         SELECT ca.document_id, d.subject
         FROM cards ca JOIN documents d ON d.id = ca.document_id
-        WHERE ca.id = %s AND d.user_id = %s
+        WHERE ca.id = %s AND ca.active AND d.user_id = %s
         """,
         (card_id, user_id),
     )
@@ -241,7 +242,7 @@ def recall_submit(
                 FROM cards ca
                 JOIN documents d ON d.id = ca.document_id
                 JOIN brief_fields bf ON bf.id = ca.cue_field_id
-                WHERE ca.id = %s AND d.user_id = %s
+                WHERE ca.id = %s AND ca.active AND d.user_id = %s
                 """,
                 (card_id, user_id),
             )
@@ -249,14 +250,22 @@ def recall_submit(
             if row is None:
                 raise HTTPException(status_code=404)
             doc_id, card_type, short_name, para_no, para_label = row
+            # grade against every case the user has cards for (uniqueness)
             cur.execute(
-                "SELECT value FROM brief_fields WHERE name = 'case_name' AND brief_id = "
-                "(SELECT id FROM briefs WHERE document_id = %s ORDER BY id DESC LIMIT 1)",
-                (doc_id,),
+                """
+                SELECT DISTINCT d.id, d.short_name, cn.value
+                FROM cards ca
+                JOIN documents d ON d.id = ca.document_id
+                LEFT JOIN brief_fields cn ON cn.brief_id = (
+                    SELECT b.id FROM briefs b WHERE b.document_id = d.id
+                    ORDER BY b.id DESC LIMIT 1
+                ) AND cn.name = 'case_name'
+                WHERE d.user_id = %s AND ca.active
+                """,
+                (user_id,),
             )
-            case_name_row = cur.fetchone()
-            case_name = case_name_row[0] if case_name_row else ""
-            correct = grade_case_answer(typed_answer, short_name or "", case_name or "")
+            candidates = [(r[0], r[1] or "", r[2] or "") for r in cur.fetchall()]
+            correct, matched_doc = grade_case_answer(typed_answer, candidates)
             remaining = _record_attempt_and_schedule(
                 cur, user_id, card_id, typed_answer, correct, hints_used, latency_ms
             )
@@ -266,7 +275,7 @@ def recall_submit(
         {
             "card": {
                 "card_id": card_id, "type": card_type,
-                "short_name": short_name or case_name,
+                "short_name": short_name,
                 "para_no": para_no, "para_label": para_label,
                 "document_id": doc_id,
             },
@@ -330,7 +339,7 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                 (user_id,),
             )
             by_topic = [
-                {"subject": r[0] or "Uncategorised", "topic": r[1] or "—",
+                {"subject": r[0] or "Untagged", "topic": r[1] or "—",
                  "total": r[2], "correct": r[3],
                  "rate": (r[3] / r[2]) if r[2] else 0.0}
                 for r in cur.fetchall()

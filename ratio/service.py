@@ -157,6 +157,18 @@ def run_extraction(conn, document_id: int, user_id: int) -> None:
                 (document_id,),
             )
             existing = {r[0]: (r[1], r[2], r[3]) for r in cur.fetchall()}
+            # cards reference brief_fields by id; deactivating them first
+            # lets the field rows be replaced without cascade or FK failure
+            # (learning history — card_state, attempts — is preserved)
+            cur.execute(
+                """
+                UPDATE cards SET active = FALSE
+                WHERE cue_field_id IN (
+                    SELECT id FROM brief_fields WHERE brief_id = %s
+                )
+                """,
+                (brief_id,),
+            )
             cur.execute("DELETE FROM brief_fields WHERE brief_id = %s", (brief_id,))
 
             for pos, (name, field) in enumerate(brief_fields(brief)):

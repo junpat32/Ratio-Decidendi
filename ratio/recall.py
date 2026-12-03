@@ -59,22 +59,20 @@ def make_short_name(case_name: str) -> str:
 
 
 def create_cards_for_brief(conn, document_id: int, brief_id: int) -> int:
-    """Create the card set for a CONFIRMED brief. Returns cards created.
+    """Upsert the card set for a CONFIRMED brief. Returns cards created.
 
     One principle_to_case (ratio), one facts_to_case (facts), one
-    issue_to_case per issue (max 3), one case_to_principle.
-    Cards reference brief_fields; re-confirming replaces the set.
+    issue_to_case per issue (max 3), one case_to_principle. Cards
+    reference brief_fields by id. Learning history is never lost:
+    card_state and attempts survive re-confirmation; cards whose source
+    field no longer exists are marked inactive (excluded from sessions),
+    not deleted.
     """
     with conn.cursor() as cur:
         cur.execute("SELECT status FROM briefs WHERE id = %s", (brief_id,))
         row = cur.fetchone()
         if row is None or row[0] != "confirmed":
             return 0
-
-        # wipe any previous set for this document (re-confirm refreshes)
-        cur.execute(
-            "DELETE FROM cards WHERE document_id = %s", (document_id,)
-        )
 
         cur.execute(
             "SELECT id, name, value FROM brief_fields WHERE brief_id = %s",
@@ -94,19 +92,33 @@ def create_cards_for_brief(conn, document_id: int, brief_id: int) -> int:
         ]
         for field_id, _ in issues[:3]:
             wanted.append(("issue_to_case", field_id))
-        # case_to_principle cues on the case name field
         case_name = fields.get("case_name")
         if case_name and case_name[1].strip():
             wanted.append(("case_to_principle", case_name[0]))
 
+        wanted_keys = {(card_type, cue_field_id) for card_type, cue_field_id in wanted}
+
+        # everything still wanted becomes/exists as active
         for card_type, cue_field_id in wanted:
             cur.execute(
                 """
-                INSERT INTO cards (document_id, type, cue_field_id)
-                VALUES (%s, %s, %s)
+                INSERT INTO cards (document_id, type, cue_field_id, active)
+                VALUES (%s, %s, %s, TRUE)
+                ON CONFLICT (document_id, type, cue_field_id)
+                DO UPDATE SET active = TRUE
                 """,
                 (document_id, card_type, cue_field_id),
             )
+        # cards whose source field is gone: deactivate, keep state and attempts
+        cur.execute(
+            "SELECT id, type, cue_field_id FROM cards WHERE document_id = %s AND active",
+            (document_id,),
+        )
+        for card_id, card_type, cue_field_id in cur.fetchall():
+            if (card_type, cue_field_id) not in wanted_keys:
+                cur.execute(
+                    "UPDATE cards SET active = FALSE WHERE id = %s", (card_id,)
+                )
         return len(wanted)
 
 
@@ -131,22 +143,61 @@ def meaningful_tokens(text: str) -> list[str]:
     return [t for t in normalize_answer(text).split() if t not in STOPWORDS]
 
 
-def grade_case_answer(typed: str, short_name: str, case_name: str) -> bool:
-    """Correct when fuzzy token_set_ratio >= 85 vs short_name or case_name.
-    An answer made only of stopwords is always wrong."""
+FUZZY_THRESHOLD = 85
+UNIQUENESS_MARGIN = 10
+MIN_TOKEN_LENGTH = 3
+
+
+def _best_match(
+    typed: str, candidates: list[tuple[int, str, str]]
+) -> tuple[int | None, int, int]:
+    """Score the typed answer against every case's names.
+
+    candidates: (document_id, short_name, case_name) — all cases the user
+    has cards for. Returns (best_document_id, best_score, second_score).
+    Correct only when the target has the highest score, >= threshold, and
+    beats the runner-up by >= UNIQUENESS_MARGIN; at least one matched
+    token must be >= MIN_TOKEN_LENGTH chars.
+    """
     tokens = meaningful_tokens(typed)
-    if not tokens:
-        return False
+    if not tokens or not any(len(t) >= MIN_TOKEN_LENGTH for t in tokens):
+        return None, 0, 0
     typed_norm = " ".join(tokens)
-    for target in (short_name, case_name):
-        target_tokens = meaningful_tokens(target)
-        if not target_tokens:
-            continue
-        target_norm = " ".join(target_tokens)
-        score = fuzz.token_set_ratio(typed_norm, target_norm)
-        if score >= FUZZY_THRESHOLD:
-            return True
-    return False
+    scores: list[tuple[int, int]] = []  # (score, document_id)
+    for doc_id, short_name, case_name in candidates:
+        best = 0
+        for target in (short_name, case_name):
+            target_tokens = meaningful_tokens(target)
+            if not target_tokens:
+                continue
+            score = fuzz.token_set_ratio(typed_norm, " ".join(target_tokens))
+            best = max(best, score)
+        scores.append((best, doc_id))
+    if not scores:
+        return None, 0, 0
+    scores.sort(reverse=True)
+    best_score, best_doc = scores[0]
+    second_score = scores[1][0] if len(scores) > 1 else 0
+    return best_doc, best_score, second_score
+
+
+def grade_case_answer(
+    typed: str, candidates: list[tuple[int, str, str]]
+) -> tuple[bool, int | None]:
+    """Uniqueness-graded answer: (correct, matched_document_id).
+
+    Correct when (a) the target case has the highest score across all the
+    user's cases, (b) that score >= 85, (c) it beats the second-best case
+    by >= 10 points, and at least one typed token of length >= 3 matches.
+    """
+    best_doc, best_score, second_score = _best_match(typed, candidates)
+    if best_doc is None:
+        return False, None
+    if best_score < FUZZY_THRESHOLD:
+        return False, None
+    if best_score - second_score < UNIQUENESS_MARGIN:
+        return False, None
+    return True, best_doc
 
 
 # --- hints ------------------------------------------------------------------------
