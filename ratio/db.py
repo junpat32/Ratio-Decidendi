@@ -67,14 +67,21 @@ def apply_migrations() -> list[str]:
     return applied
 
 
-def log_event(conn, user_id: int | None, type_: str, payload: dict) -> None:
+def log_event(conn_or_cur, user_id: int | None, type_: str, payload: dict) -> None:
+    """Append a usage event. Accepts a connection or an open cursor."""
     import json
 
-    with conn.cursor() as cur:
+    def _exec(cur):
         cur.execute(
             "INSERT INTO events (user_id, type, payload) VALUES (%s, %s, %s::jsonb)",
             (user_id, type_, json.dumps(payload)),
         )
+
+    if hasattr(conn_or_cur, "cursor"):
+        with conn_or_cur.cursor() as cur:
+            _exec(cur)
+    else:
+        _exec(conn_or_cur)
 
 
 def log_llm_call(

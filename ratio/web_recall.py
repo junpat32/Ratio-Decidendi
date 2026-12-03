@@ -1,0 +1,391 @@
+"""Recall trainer routes (FastAPI APIRouter), included by ratio.web.
+
+Every cue and answer is read live from confirmed brief fields — cards
+reference brief_fields ids, never copies.
+"""
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from ratio.auth import require_user
+from ratio.db import connect, log_event
+from ratio.recall import (
+    build_session,
+    grade_case_answer,
+    hint_initials,
+    next_box,
+    next_due,
+)
+
+templates = Jinja2Templates(directory="templates")
+
+router = APIRouter(prefix="/recall")
+
+
+def _due_cards(cur, user_id: int) -> list[dict]:
+    """Due cards with case/topic/field data joined in (confirmed briefs only)."""
+    cur.execute(
+        """
+        SELECT ca.id, ca.document_id, ca.type,
+               d.short_name, d.topic, d.subject,
+               bf.value AS cue_value, bf.para_no, bf.para_label,
+               cn.value AS case_name, fx.value AS facts_value
+        FROM cards ca
+        JOIN documents d ON d.id = ca.document_id
+        JOIN brief_fields bf ON bf.id = ca.cue_field_id
+        JOIN briefs b ON b.id = bf.brief_id
+        LEFT JOIN brief_fields cn ON cn.brief_id = bf.brief_id AND cn.name = 'case_name'
+        LEFT JOIN brief_fields fx ON fx.brief_id = bf.brief_id AND fx.name = 'facts'
+        LEFT JOIN card_state cs ON cs.card_id = ca.id AND cs.user_id = %(uid)s
+        WHERE d.user_id = %(uid)s
+          AND b.status = 'confirmed'
+          AND (cs.due_on IS NULL OR cs.due_on <= CURRENT_DATE)
+          AND bf.value <> ''
+        ORDER BY cs.due_on NULLS FIRST, ca.id
+        """,
+        {"uid": user_id},
+    )
+    keys = [
+        "card_id", "document_id", "type", "short_name", "topic", "subject",
+        "cue_value", "para_no", "para_label", "case_name", "facts_value",
+    ]
+    return [dict(zip(keys, r)) for r in cur.fetchall()]
+
+
+@router.get("", response_class=HTMLResponse)
+def recall_home(request: Request, user_id: int = Depends(require_user)):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cards = _due_cards(cur, user_id)
+            cur.execute(
+                "SELECT subject, exam_date FROM subject_settings WHERE user_id = %s ORDER BY subject",
+                (user_id,),
+            )
+            settings = cur.fetchall()
+    by_subject: dict[str, int] = {}
+    for c in cards:
+        subject = c["subject"] or "Uncategorised"
+        by_subject[subject] = by_subject.get(subject, 0) + 1
+    exam_dates = {r[0]: r[1] for r in settings}
+    return templates.TemplateResponse(
+        request, "recall_home.html",
+        {"by_subject": by_subject, "exam_dates": exam_dates},
+    )
+
+
+@router.get("/session", response_class=HTMLResponse)
+def recall_session(request: Request, user_id: int = Depends(require_user)):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cards = _due_cards(cur, user_id)
+            session_cards = build_session(cards)
+    if not session_cards:
+        return templates.TemplateResponse(request, "recall_done.html", {"total": 0})
+    return RedirectResponse(f"/recall/card/{session_cards[0]['card_id']}", status_code=303)
+
+
+def _load_card(cur, card_id: int, user_id: int) -> dict | None:
+    cur.execute(
+        """
+        SELECT ca.id, ca.document_id, ca.type,
+               d.short_name, d.topic, d.subject,
+               bf.value AS cue_value, bf.para_no, bf.para_label
+        FROM cards ca
+        JOIN documents d ON d.id = ca.document_id
+        JOIN brief_fields bf ON bf.id = ca.cue_field_id
+        WHERE ca.id = %s AND d.user_id = %s
+        """,
+        (card_id, user_id),
+    )
+    row = cur.fetchone()
+    if row is None:
+        return None
+    keys = [
+        "card_id", "document_id", "type", "short_name", "topic", "subject",
+        "cue_value", "para_no", "para_label",
+    ]
+    return dict(zip(keys, row))
+
+
+@router.get("/card/{card_id}", response_class=HTMLResponse)
+def recall_card(request: Request, card_id: int, user_id: int = Depends(require_user)):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            card = _load_card(cur, card_id, user_id)
+            if card is None:
+                raise HTTPException(status_code=404)
+            cards = _due_cards(cur, user_id)
+            session_cards = build_session(cards)
+    ids = [c["card_id"] for c in session_cards]
+    position = ids.index(card_id) + 1 if card_id in ids else 0
+    return templates.TemplateResponse(
+        request, "recall_card.html",
+        {"card": card, "position": position, "total": len(session_cards)},
+    )
+
+
+@router.post("/card/{card_id}/hint")
+def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(require_user)):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT ca.type, d.short_name, fx.value
+                FROM cards ca
+                JOIN documents d ON d.id = ca.document_id
+                LEFT JOIN brief_fields fx ON fx.brief_id = (
+                    SELECT b.id FROM briefs b WHERE b.document_id = ca.document_id
+                    ORDER BY b.id DESC LIMIT 1
+                ) AND fx.name = 'facts'
+                WHERE ca.id = %s AND d.user_id = %s
+                """,
+                (card_id, user_id),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404)
+    card_type, short_name, facts_value = row
+    if level == 1:
+        return HTMLResponse(f"Initials: <strong>{hint_initials(short_name or '')}</strong>")
+    if level == 2:
+        if card_type == "facts_to_case":  # the facts are already the cue
+            return HTMLResponse("No extra hint for this card — use Reveal.")
+        text = (facts_value or "No facts recorded.")[:220]
+        return HTMLResponse(f"Facts: <em>{text}</em>")
+    return HTMLResponse(f"Answer: <strong>{short_name or '(no short name set)'}</strong>")
+
+
+def _record_attempt_and_schedule(
+    cur, user_id: int, card_id: int, typed: str, correct: bool, hints_used: int,
+    latency_ms: int,
+) -> list[int]:
+    """Insert the attempt, update Leitner state, return remaining session ids."""
+    cur.execute(
+        """
+        SELECT ca.document_id, d.subject
+        FROM cards ca JOIN documents d ON d.id = ca.document_id
+        WHERE ca.id = %s AND d.user_id = %s
+        """,
+        (card_id, user_id),
+    )
+    doc_row = cur.fetchone()
+    if doc_row is None:
+        raise HTTPException(status_code=404)
+    doc_id, subject = doc_row
+
+    cur.execute(
+        "SELECT count(*) FROM attempts WHERE card_id = %s AND user_id = %s",
+        (card_id, user_id),
+    )
+    first_attempt = cur.fetchone()[0] == 0
+
+    cur.execute(
+        """
+        INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used, latency_ms, first_attempt)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        (card_id, user_id, typed, correct, hints_used, latency_ms, first_attempt),
+    )
+    log_event(cur, user_id, "attempt", {
+        "card_id": card_id, "document_id": doc_id, "correct": correct,
+        "hints_used": hints_used, "first_attempt": first_attempt,
+    })
+
+    cur.execute(
+        "SELECT box FROM card_state WHERE card_id = %s AND user_id = %s",
+        (card_id, user_id),
+    )
+    state = cur.fetchone()
+    box = state[0] if state else 1
+    new_box = next_box(box, correct, hints_used)
+    cur.execute(
+        "SELECT exam_date FROM subject_settings WHERE user_id = %s AND subject = %s",
+        (user_id, subject or ""),
+    )
+    settings = cur.fetchone()
+    exam_date = settings[0] if settings and settings[0] else None
+    due = next_due(new_box, exam_date)
+    cur.execute(
+        """
+        INSERT INTO card_state (user_id, card_id, box, due_on, last_reviewed_at)
+        VALUES (%s, %s, %s, %s, now())
+        ON CONFLICT (user_id, card_id)
+        DO UPDATE SET box = EXCLUDED.box, due_on = EXCLUDED.due_on,
+                      last_reviewed_at = now()
+        """,
+        (user_id, card_id, new_box, due),
+    )
+
+    cards = _due_cards(cur, user_id)
+    session_cards = build_session(cards)
+    return [c["card_id"] for c in session_cards if c["card_id"] != card_id]
+
+
+@router.post("/card/{card_id}/submit")
+def recall_submit(
+    request: Request,
+    card_id: int,
+    typed_answer: str = Form(...),
+    hints_used: int = Form(0),
+    latency_ms: int = Form(0),
+    user_id: int = Depends(require_user),
+):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT ca.document_id, ca.type, d.short_name, bf.para_no, bf.para_label
+                FROM cards ca
+                JOIN documents d ON d.id = ca.document_id
+                JOIN brief_fields bf ON bf.id = ca.cue_field_id
+                WHERE ca.id = %s AND d.user_id = %s
+                """,
+                (card_id, user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404)
+            doc_id, card_type, short_name, para_no, para_label = row
+            cur.execute(
+                "SELECT value FROM brief_fields WHERE name = 'case_name' AND brief_id = "
+                "(SELECT id FROM briefs WHERE document_id = %s ORDER BY id DESC LIMIT 1)",
+                (doc_id,),
+            )
+            case_name_row = cur.fetchone()
+            case_name = case_name_row[0] if case_name_row else ""
+            correct = grade_case_answer(typed_answer, short_name or "", case_name or "")
+            remaining = _record_attempt_and_schedule(
+                cur, user_id, card_id, typed_answer, correct, hints_used, latency_ms
+            )
+        conn.commit()
+    return templates.TemplateResponse(
+        request, "recall_result.html",
+        {
+            "card": {
+                "card_id": card_id, "type": card_type,
+                "short_name": short_name or case_name,
+                "para_no": para_no, "para_label": para_label,
+                "document_id": doc_id,
+            },
+            "typed": typed_answer, "correct": correct,
+            "next_card": remaining[0] if remaining else None,
+            "total": len(remaining),
+            "self_graded": card_type == "case_to_principle",
+        },
+    )
+
+
+@router.post("/card/{card_id}/self-grade")
+def recall_self_grade(
+    card_id: int,
+    got_it: str = Form(...),
+    hints_used: int = Form(0),
+    user_id: int = Depends(require_user),
+):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            remaining = _record_attempt_and_schedule(
+                cur, user_id, card_id, "", got_it == "true", hints_used, 0
+            )
+        conn.commit()
+    return RedirectResponse(
+        f"/recall/card/{remaining[0]}" if remaining else "/recall", status_code=303
+    )
+
+
+@router.get("/progress", response_class=HTMLResponse)
+def recall_progress(request: Request, user_id: int = Depends(require_user)):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT to_char(a.at, 'YYYY-MM-DD') AS day,
+                       count(*) FILTER (WHERE a.first_attempt) AS first_total,
+                       count(*) FILTER (WHERE a.first_attempt AND a.correct) AS first_correct
+                FROM attempts a
+                WHERE a.user_id = %s
+                GROUP BY 1 ORDER BY 1 DESC LIMIT 14
+                """,
+                (user_id,),
+            )
+            by_day = [
+                {"day": r[0], "total": r[1], "correct": r[2],
+                 "rate": (r[2] / r[1]) if r[1] else 0.0}
+                for r in cur.fetchall()
+            ]
+            cur.execute(
+                """
+                SELECT d.subject, d.topic,
+                       count(*) FILTER (WHERE a.first_attempt) AS first_total,
+                       count(*) FILTER (WHERE a.first_attempt AND a.correct) AS first_correct
+                FROM attempts a
+                JOIN cards ca ON ca.id = a.card_id
+                JOIN documents d ON d.id = ca.document_id
+                WHERE a.user_id = %s
+                GROUP BY 1, 2 ORDER BY 1, 2
+                """,
+                (user_id,),
+            )
+            by_topic = [
+                {"subject": r[0] or "Uncategorised", "topic": r[1] or "—",
+                 "total": r[2], "correct": r[3],
+                 "rate": (r[3] / r[2]) if r[2] else 0.0}
+                for r in cur.fetchall()
+            ]
+    return templates.TemplateResponse(
+        request, "recall_progress.html", {"by_day": by_day, "by_topic": by_topic},
+    )
+
+
+@router.post("/subject-settings")
+def set_subject_settings(
+    subject: str = Form(...),
+    exam_date: str = Form(""),
+    user_id: int = Depends(require_user),
+):
+    parsed = None
+    if exam_date:
+        try:
+            parsed = datetime.strptime(exam_date, "%Y-%m-%d").date()
+        except ValueError:
+            return RedirectResponse("/recall", status_code=303)
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO subject_settings (user_id, subject, exam_date)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id, subject)
+                DO UPDATE SET exam_date = EXCLUDED.exam_date
+                """,
+                (user_id, subject.strip(), parsed),
+            )
+        conn.commit()
+    return RedirectResponse("/recall", status_code=303)
+
+
+@router.post("/document/{document_id}/meta")
+def update_document_meta(
+    document_id: int,
+    short_name: str = Form(""),
+    subject: str = Form(""),
+    topic: str = Form(""),
+    user_id: int = Depends(require_user),
+):
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM documents WHERE id = %s AND user_id = %s",
+                (document_id, user_id),
+            )
+            if cur.fetchone() is None:
+                raise HTTPException(status_code=404)
+            cur.execute(
+                "UPDATE documents SET short_name = %s, subject = %s, topic = %s WHERE id = %s",
+                (short_name.strip(), subject.strip(), topic.strip(), document_id),
+            )
+        conn.commit()
+    return RedirectResponse(f"/review/{document_id}", status_code=303)

@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Recall card — Ratio{% endblock %}
+{% block content %}
+<h1>Recall</h1>
+{% if total %}
+<p class="progress-line">Card {{ position }} of {{ total }} {% if card.topic %} · {{ card.topic }}{% endif %}</p>
+{% endif %}
+
+<article>
+  {% if card.type == 'principle_to_case' %}
+    <h2>Which case holds this principle?</h2>
+    <p class="judgment-text">{{ card.cue_value }}</p>
+    {% if card.para_no is not none %}
+    <p><button type="button" class="para-chip"
+       onclick="window.location='/review/{{ card.document_id }}'">¶ {{ card.para_label or card.para_no }}</button></p>
+    {% endif %}
+  {% elif card.type == 'facts_to_case' %}
+    <h2>Which case has these facts?</h2>
+    <p class="judgment-text">{{ card.cue_value }}</p>
+    {% if card.para_no is not none %}
+    <p><button type="button" class="para-chip"
+       onclick="window.location='/review/{{ card.document_id }}'">¶ {{ card.para_label or card.para_no }}</button></p>
+    {% endif %}
+  {% elif card.type == 'issue_to_case' %}
+    <h2>Which case decided this issue?</h2>
+    <p class="judgment-text">{{ card.cue_value }}</p>
+    {% if card.para_no is not none %}
+    <p><button type="button" class="para-chip"
+       onclick="window.location='/review/{{ card.document_id }}'">¶ {{ card.para_label or card.para_no }}</button></p>
+    {% endif %}
+  {% else %}
+    <h2>What is the principle in this case?</h2>
+    <p class="judgment-text"><strong>{{ card.cue_value }}</strong></p>
+    <p class="note">You will grade yourself after answering.</p>
+  {% endif %}
+
+  {% if card.type == 'case_to_principle' %}
+  <form method="post" action="/recall/card/{{ card.card_id }}/self-grade" id="self-grade-form">
+    <input type="hidden" name="hints_used" id="hints_used" value="0">
+    <input type="hidden" name="got_it" id="got_it" value="true">
+    <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
+    <div id="reveal-zone" hidden>
+      <div id="hint-zone"></div>
+      <button class="outline" type="button" onclick="getHint(1)">Hint (initials)</button>
+      <hr>
+      <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
+      <button class="outline" type="submit" onclick="document.getElementById('got_it').value='false'">Missed it</button>
+    </div>
+  </form>
+  {% else %}
+  <form method="post" action="/recall/card/{{ card.card_id }}/submit" id="answer-form">
+    <input type="hidden" name="hints_used" id="hints_used" value="0">
+    <input type="hidden" name="latency_ms" id="latency_ms" value="0">
+    <label for="typed_answer">Your answer — the case name</label>
+    <input type="text" name="typed_answer" id="typed_answer" required autocomplete="off"
+           placeholder="e.g. Julasiri Akilmara">
+    <div class="card-actions">
+      <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
+      <button type="submit">Submit</button>
+    </div>
+    <div id="hint-zone" class="note" style="margin-top:0.5rem;"></div>
+  </form>
+  <script>
+    const cardId = {{ card.card_id }};
+    let hints = 0;
+    const startedAt = Date.now();
+    const cardType = '{{ card.type }}';
+
+    function nextHint() {
+      // facts_to_case skips level 2 (the facts are the cue)
+      const level = hints + 1;
+      getHint(level);
+      hints = level;
+      document.getElementById('hints_used').value = hints;
+    }
+
+    function getHint(level) {
+      fetch('/recall/card/' + cardId + '/hint', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'level=' + level,
+      }).then(r => r.text()).then(html => {
+        document.getElementById('hint-zone').innerHTML = html;
+      });
+    }
+
+    document.getElementById('answer-form').addEventListener('submit', () => {
+      document.getElementById('latency_ms').value = Date.now() - startedAt;
+    });
+  </script>
+  {% endif %}
+</article>
+<p class="note"><a href="/recall">Back to recall home</a></p>
+{% endblock %}

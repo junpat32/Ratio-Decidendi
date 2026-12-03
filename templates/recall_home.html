@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Recall — Ratio{% endblock %}
+{% block content %}
+<h1>Case recall</h1>
+{% if by_subject %}
+  {% for subject, count in by_subject.items() %}
+  <article>
+    <h2>{{ subject }} <span class="pill pill-amber">{{ count }} card{{ 's' if count != 1 }} due today</span></h2>
+    <form method="post" action="/recall/subject-settings" class="exam-form">
+      <input type="hidden" name="subject" value="{{ subject }}">
+      <label>Exam date (optional)
+        <input type="date" name="exam_date" value="{{ exam_dates.get(subject, '') or '' }}"
+               {% if exam_dates.get(subject) %}required{% endif %}>
+      </label>
+      <button class="outline" type="submit">Save date</button>
+    </form>
+  </article>
+  {% endfor %}
+  <a href="/recall/session" role="button" style="font-size:1.1rem;">Start today's session</a>
+{% else %}
+  <article>
+    <h2>No cards due</h2>
+    <p>Confirm a case brief and its cards appear here. Cards are due the day
+    after you confirm, then spaced by how well you recall them.</p>
+    <a href="/cases">My cases</a>
+  </article>
+{% endif %}
+<p class="note"><a href="/recall/progress">See progress</a></p>
+{% endblock %}

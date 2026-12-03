@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Result — Ratio{% endblock %}
+{% block content %}
+<h1>{{ 'Correct' if correct else 'Not quite' }}</h1>
+<article>
+  {% if correct %}
+    <span class="pill pill-green">Correct</span>
+  {% else %}
+    <span class="pill pill-amber">Check</span>
+  {% endif %}
+  <p>You typed: <em>{{ typed }}</em></p>
+  <p>Answer: <strong>{{ card.short_name }}</strong></p>
+  {% if card.para_no is not none %}
+  <p><a class="para-chip" href="/review/{{ card.document_id }}">See source paragraph ¶ {{ card.para_label or card.para_no }}</a></p>
+  {% endif %}
+</article>
+
+{% if self_graded %}
+<p class="note">Grade yourself on the next screen.</p>
+{% endif %}
+
+{% if next_card %}
+<a href="/recall/card/{{ next_card }}" role="button">Next card ({{ total }} left)</a>
+{% else %}
+<article><p>Session done — well done.</p></article>
+<a href="/recall" role="button">Back to recall home</a>
+{% endif %}
+{% endblock %}

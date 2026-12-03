@@ -30,6 +30,22 @@
       {% endif %}
     </div>
   </div>
+  <details class="meta-details">
+    <summary class="note">Case tags (short name, subject, topic — used by the recall trainer)</summary>
+    <form method="post" action="/recall/document/{{ document_id }}/meta" class="meta-form"
+          style="display:flex; gap:0.5rem; flex-wrap:wrap; padding-top:0.4rem;">
+      <label style="margin:0; flex:1 1 8rem;">Short name
+        <input name="short_name" value="{{ short_name }}" placeholder="e.g. Julasiri Akilmara">
+      </label>
+      <label style="margin:0; flex:1 1 8rem;">Subject
+        <input name="subject" value="{{ subject }}" placeholder="e.g. Criminal Law">
+      </label>
+      <label style="margin:0; flex:1 1 8rem;">Topic
+        <input name="topic" value="{{ topic }}" placeholder="e.g. Trafficking">
+      </label>
+      <button class="outline" type="submit" style="align-self:end;">Save tags</button>
+    </form>
+  </details>
 </div>
 
 {% if status == 'processing' %}

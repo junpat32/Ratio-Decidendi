@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Progress — Ratio{% endblock %}
+{% block content %}
+<h1>Recall progress</h1>
+
+<h2>First-attempt recall by day</h2>
+{% if by_day %}
+<table>
+  <thead><tr><th>Day</th><th>First attempts</th><th>Correct</th><th>Rate</th></tr></thead>
+  <tbody>
+    {% for row in by_day %}
+    <tr>
+      <td>{{ row.day }}</td>
+      <td>{{ row.total }}</td>
+      <td>{{ row.correct }}</td>
+      <td>
+        <span class="rate-bar" data-rate="{{ '%.0f' % (row.rate * 100) }}"></span>
+        {{ '%.0f' % (row.rate * 100) }}%
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No attempts yet. <a href="/recall/session">Start a session</a>.</p>
+{% endif %}
+
+<h2>By topic</h2>
+{% if by_topic %}
+<table>
+  <thead><tr><th>Subject</th><th>Topic</th><th>First attempts</th><th>Rate</th></tr></thead>
+  <tbody>
+    {% for row in by_topic %}
+    <tr>
+      <td>{{ row.subject }}</td>
+      <td>{{ row.topic }}</td>
+      <td>{{ row.total }}</td>
+      <td>{{ '%.0f' % (row.rate * 100) }}%</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<p class="note">"First attempt" = the first time you ever answered that card.
+Later reviews don't count toward these rates.</p>
+{% endblock %}

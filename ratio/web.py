@@ -15,8 +15,10 @@ from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from starlette.middleware.sessions import SessionMiddleware
 
+from ratio.auth import current_user_id, require_user
 from ratio.db import connect, log_event, apply_migrations
 from ratio.parse import ScannedPdfError
+from ratio.recall import create_cards_for_brief, make_short_name
 from ratio.service import friendly_error, ingest_document, run_extraction
 
 load_dotenv()
@@ -40,21 +42,14 @@ app.add_middleware(
     same_site="lax",
 )
 
+from ratio.web_recall import router as recall_router  # noqa: E402
+
+app.include_router(recall_router)
+
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 # --- dependencies -----------------------------------------------------------
-
-
-def current_user_id(request: Request) -> int | None:
-    return request.session.get("user_id")
-
-
-def require_user(request: Request) -> int:
-    user_id = current_user_id(request)
-    if user_id is None:
-        raise HTTPException(status_code=303, headers={"Location": "/login"})
-    return user_id
 
 
 def db() -> Connection:
@@ -336,7 +331,8 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, title FROM documents WHERE id = %s AND user_id = %s",
+                "SELECT id, title, short_name, subject, topic FROM documents "
+                "WHERE id = %s AND user_id = %s",
                 (document_id, user_id),
             )
             doc = cur.fetchone()
@@ -394,6 +390,9 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
             "citation": _field_value("citation"),
             "court": _field_value("court"),
             "decision_date": _field_value("decision_date"),
+            "short_name": doc[2],
+            "subject": doc[3],
+            "topic": doc[4],
             "verified_count": verified_count,
             "amber_count": amber_count,
             "status": status,
@@ -517,5 +516,25 @@ def confirm(document_id: int, user_id: int = Depends(require_user)):
                 "UPDATE briefs SET status = 'confirmed' WHERE id = %s", (row[0],)
             )
             log_event(conn, user_id, "confirm", {"document_id": document_id})
+            # recall cards are built from the confirmed fields only
+            created = create_cards_for_brief(conn, document_id, row[0])
+            log_event(conn, user_id, "cards_created", {
+                "document_id": document_id, "cards": created,
+            })
+            # default short_name from the case name if not yet set
+            cur.execute(
+                "SELECT short_name FROM documents WHERE id = %s", (document_id,)
+            )
+            if not cur.fetchone()[0]:
+                cur.execute(
+                    "SELECT value FROM brief_fields WHERE brief_id = %s AND name = 'case_name'",
+                    (row[0],),
+                )
+                case_name_row = cur.fetchone()
+                if case_name_row:
+                    cur.execute(
+                        "UPDATE documents SET short_name = %s WHERE id = %s",
+                        (make_short_name(case_name_row[0]), document_id),
+                    )
         conn.commit()
     return RedirectResponse("/cases", status_code=303)
