@@ -265,11 +265,7 @@ def test_cards_created_only_after_confirm(client):
     _upload_deck(client)  # draft state
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         cards = conn.execute("SELECT count(*) FROM cards WHERE document_id = 1").fetchone()[0]
-        questions = conn.execute(
-            "SELECT count(*) FROM pretest_questions WHERE document_id = 1"
-        ).fetchone()[0]
-    assert cards == 0
-    assert questions == 0
+    assert cards == 0  # cards only after confirm; pretest questions exist already
 
     # confirm: cards + pretest questions appear
     client.post("/slides/review/1/confirm", follow_redirects=False)
@@ -334,26 +330,29 @@ def test_pretest_attempts_isolated(client):
     assert events == 1
 
 
-def test_pretest_only_before_lecture_date(client):
+def test_pretest_only_before_lecture_date(client, tmp_path):
     # no lecture date: 404
     _upload_deck(client)
     client.post("/slides/review/1/confirm", follow_redirects=False)
     assert client.get("/slides/deck/1/pretest").status_code == 404
-    # past lecture date: 404 too
+
+    # past lecture date: 404 too. Different bytes so the dedupe rule
+    # doesn't redirect to the first deck.
     past = (date.today() - timedelta(days=1)).isoformat()
-    _upload_deck.__wrapped__ if False else None
-    # (new deck with a past date)
-    r = client.post(
-        "/slides/upload",
-        files={"file": ("past.pdf", open(client.pdf_path, "rb").read(), "application/pdf")},
-        data={"lecture_date": past},
-        follow_redirects=False,
-    )
-    # different sha? same file: dedupe -> redirects to review of doc 1
-    if r.status_code == 303:
-        pytest.skip("dedupe — covered by future-date test")
-    client.post("/slides/review/2/confirm", follow_redirects=False)
-    assert client.get("/slides/deck/2/pretest").status_code == 404
+    extra_page = SLIDE_PAGES + [["Appendix slide unique to this deck"]]
+    past_pdf = make_pdf(tmp_path / "past_deck.pdf", extra_page)
+    with open(str(past_pdf), "rb") as f:
+        r = client.post(
+            "/slides/upload",
+            files={"file": ("past.pdf", io.BytesIO(f.read()), "application/pdf")},
+            data={"lecture_date": past},
+            follow_redirects=False,
+        )
+    assert r.status_code == 200  # a NEW deck, not a dedupe redirect
+    doc_id = 2
+    # extraction ran; confirm it (cards from confirmed items)
+    client.post(f"/slides/review/{doc_id}/confirm", follow_redirects=False)
+    assert client.get(f"/slides/deck/{doc_id}/pretest").status_code == 404
 
 
 def test_case_mention_links_via_uniqueness(client):
@@ -458,3 +457,97 @@ def test_flag_off_hides_and_404s(client_slides_off):
     # judgments behave normally (spot check)
     r = client_slides_off.get("/upload")
     assert r.status_code == 200
+
+
+# --- follow-up 1: slide-card upsert -------------------------------------------------
+
+
+def test_double_confirm_no_duplicates_state_preserved(client):
+    _upload_deck(client)
+    client.post("/slides/review/1/confirm", follow_redirects=False)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        cards_before = conn.execute(
+            "SELECT id FROM cards WHERE document_id = 1 ORDER BY id"
+        ).fetchall()
+        # advance one card to box 3 so we can see preservation
+        conn.execute(
+            """
+            UPDATE card_state SET box = 3, due_on = CURRENT_DATE + 5
+            WHERE card_id = %s
+            """,
+            (cards_before[0][0],),
+        )
+        state_before = conn.execute(
+            "SELECT card_id, box, due_on FROM card_state ORDER BY card_id"
+        ).fetchall()
+
+    # confirm the same deck again
+    client.post("/slides/review/1/confirm", follow_redirects=False)
+
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        cards_after = conn.execute(
+            "SELECT id FROM cards WHERE document_id = 1 ORDER BY id"
+        ).fetchall()
+        state_after = conn.execute(
+            "SELECT card_id, box, due_on FROM card_state ORDER BY card_id"
+        ).fetchall()
+    assert cards_after == cards_before      # same rows, no duplicates
+    assert state_after == state_before      # box/due untouched (incl. box 3)
+
+
+# --- follow-up 3: pretest before confirmation ---------------------------------------
+
+
+def test_pretest_available_on_unconfirmed_deck_no_cards(client):
+    future = (date.today() + timedelta(days=5)).isoformat()
+    _upload_deck(client, lecture_date=future)
+    # NOT confirmed: pretest still available
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        status = conn.execute(
+            "SELECT status FROM briefs WHERE document_id = 1"
+        ).fetchone()[0]
+        questions = conn.execute(
+            "SELECT count(*) FROM pretest_questions WHERE document_id = 1"
+        ).fetchone()[0]
+        cards = conn.execute(
+            "SELECT count(*) FROM cards WHERE document_id = 1"
+        ).fetchone()[0]
+    assert status == "draft"
+    assert questions == 4            # built at extraction, before confirm
+    assert cards == 0                # no cards until confirm
+
+    r = client.get("/slides/deck/1/pretest")
+    assert r.status_code == 200
+    assert b"From your slides, not yet reviewed" in r.content
+    # review screen offers pretest on the draft with the label
+    r = client.get("/slides/review/1")
+    assert b"Start pre-lecture questions" in r.content
+    assert b"not yet reviewed" in r.content
+
+    # answering still logs an isolated pretest attempt
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        q = conn.execute(
+            "SELECT id FROM pretest_questions WHERE document_id = 1 LIMIT 1"
+        ).fetchone()
+    r = client.post("/slides/deck/1/pretest/answer",
+                    data={"question_id": q[0], "typed_answer": "guess"})
+    assert r.status_code == 200
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        attempts = conn.execute(
+            "SELECT mode, first_attempt FROM attempts"
+        ).fetchall()
+        states = conn.execute("SELECT count(*) FROM card_state").fetchone()[0]
+        cards = conn.execute(
+            "SELECT count(*) FROM cards WHERE document_id = 1"
+        ).fetchone()[0]
+    assert attempts == [("pretest", False)]
+    assert states == 0
+    assert cards == 0                # still nothing until confirm
+
+    # and confirm still creates the cards afterward
+    client.post("/slides/review/1/confirm", follow_redirects=False)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        cards = conn.execute(
+            "SELECT count(*) FROM cards WHERE document_id = 1"
+        ).fetchone()[0]
+    assert cards == 4

@@ -2,8 +2,8 @@
 {% block title %}Pre-lecture — Ratio{% endblock %}
 {% block content %}
 <h1>Before the lecture <span class="pill pill-amber">{{ lecture_date }}</span></h1>
-<p class="note">Guess freely — these don't count toward anything. You'll see
-the answer after each guess.</p>
+<p class="note">From your slides, not yet reviewed. Guess freely — these don't
+count toward anything. You'll see the answer after each guess.</p>
 <ol>
   {% for q in questions %}
   <li id="q-{{ q.id }}" style="margin-bottom:1rem;">

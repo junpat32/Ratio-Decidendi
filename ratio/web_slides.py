@@ -220,6 +220,7 @@ def run_slide_extraction(conn, document_id: int, user_id: int) -> None:
             verified, dropped = verify_items(raw_items, slides)
 
             cur.execute("DELETE FROM slide_items WHERE document_id = %s", (document_id,))
+            verified_rows = []
             for pos, item in enumerate(verified):
                 cur.execute(
                     """
@@ -227,10 +228,12 @@ def run_slide_extraction(conn, document_id: int, user_id: int) -> None:
                         (document_id, item_type, name, body, slide_no, quote,
                          verify_status, position)
                     VALUES (%s, %s, %s, %s, %s, %s, 'verified', %s)
+                    RETURNING id, item_type, name, body, slide_no, quote
                     """,
                     (document_id, item["item_type"], item["name"], item["body"],
                      item["slide_no"], item["quote"], pos),
                 )
+                verified_rows.append(cur.fetchone())
             cur.execute(
                 """
                 UPDATE briefs SET status = 'draft', finished_at = now()
@@ -238,6 +241,9 @@ def run_slide_extraction(conn, document_id: int, user_id: int) -> None:
                 """,
                 (document_id,),
             )
+            # pre-lecture questions exist BEFORE confirmation, so she can
+            # pretest before reviewing the answers
+            _build_pretest_questions(cur, document_id, verified_rows)
             log_event(cur, user_id, "slides_extracted", {
                 "document_id": document_id,
                 "slides": len(slides), "items": len(verified), "dropped": dropped,
@@ -506,12 +512,15 @@ def _create_slide_cards(cur, document_id: int, user_id: int, items, lecture_date
             """
             INSERT INTO cards (document_id, type, cue_field_id, slide_item_id, active)
             VALUES (%s, %s, NULL, %s, TRUE)
+            ON CONFLICT (document_id, type, slide_item_id)
+            DO UPDATE SET active = TRUE
             RETURNING id
             """,
             (document_id, card_type, item_id),
         )
         card_id = cur.fetchone()[0]
-        # scheduling: slide cards enter normal scheduling from lecture_date
+        # scheduling: slide cards enter normal scheduling from lecture_date;
+        # existing state (box/due) is never overwritten (DO NOTHING)
         cur.execute(
             """
             INSERT INTO card_state (user_id, card_id, box, due_on)
@@ -596,10 +605,14 @@ def slides_pretest(request: Request, document_id: int, user_id: int = Depends(re
             lecture_date = deck[1]
             if lecture_date is None or lecture_date <= date.today():
                 raise HTTPException(status_code=404)  # pre-lecture only before the date
+            # available BEFORE confirmation: questions come from the
+            # quote-checked extraction, not from confirmed review
             cur.execute(
                 """
-                SELECT id, question FROM pretest_questions
-                WHERE document_id = %s ORDER BY position LIMIT 8
+                SELECT q.id, q.question FROM pretest_questions q
+                JOIN slide_items si ON si.id = q.item_id
+                WHERE q.document_id = %s AND si.verify_status = 'verified'
+                ORDER BY q.position LIMIT 8
                 """,
                 (document_id,),
             )
@@ -640,21 +653,23 @@ def slides_pretest_answer(
             if row is None:
                 raise HTTPException(status_code=404)
             answer = row[0]
-            # find the slide card for this item to log the attempt against
+            # the attempt logs against the card when one exists (after
+            # confirm); before confirmation there is no card yet, so the
+            # attempt is logged with card_id NULL — never scheduled,
+            # never counted in first-attempt metrics
             cur.execute(
                 "SELECT c.id FROM cards c JOIN pretest_questions q ON q.item_id = c.slide_item_id "
                 "WHERE q.id = %s", (question_id,)
             )
             card_row = cur.fetchone()
-            if card_row:
-                cur.execute(
-                    """
-                    INSERT INTO attempts (card_id, user_id, typed_answer, correct,
-                                          hints_used, latency_ms, first_attempt, mode)
-                    VALUES (%s, %s, %s, FALSE, 0, 0, FALSE, 'pretest')
-                    """,
-                    (card_row[0], user_id, typed_answer[:500]),
-                )
+            cur.execute(
+                """
+                INSERT INTO attempts (card_id, user_id, typed_answer, correct,
+                                      hints_used, latency_ms, first_attempt, mode)
+                VALUES (%s, %s, %s, FALSE, 0, 0, FALSE, 'pretest')
+                """,
+                (card_row[0] if card_row else None, user_id, typed_answer[:500]),
+            )
             log_event(cur, user_id, "pretest_attempt", {
                 "document_id": document_id, "question_id": question_id,
             })

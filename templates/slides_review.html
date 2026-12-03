@@ -14,6 +14,9 @@
   <h2>Before the lecture</h2>
   <p>The lecture is on {{ lecture_date }}. Try up to 8 questions from this
   deck first — guesses are fine, they don't affect your schedule.</p>
+  {% if status != 'confirmed' %}
+  <p class="note">From your slides, not yet reviewed.</p>
+  {% endif %}
   <a href="/slides/deck/{{ document_id }}/pretest" role="button">Start pre-lecture questions</a>
 </article>
 {% endif %}
