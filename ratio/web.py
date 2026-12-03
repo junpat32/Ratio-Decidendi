@@ -18,6 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ratio.auth import current_user_id, require_user, require_write_user
 from ratio.db import connect, log_event, apply_migrations
+from ratio.grader import generate_ratio_elements
 from ratio.parse import ScannedPdfError
 from ratio.recall import create_cards_for_brief, make_short_name
 from ratio.service import friendly_error, ingest_document, run_extraction
@@ -393,6 +394,11 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
                 (document_id,),
             )
             paras = cur.fetchall()
+            cur.execute(
+                "SELECT label, quote FROM ratio_elements WHERE document_id = %s ORDER BY id",
+                (document_id,),
+            )
+            key_points = cur.fetchall()
             log_event(conn, user_id, "review_view", {"document_id": document_id})
         conn.commit()
 
@@ -436,6 +442,9 @@ def review(request: Request, document_id: int, user_id: int = Depends(require_us
             "fields": field_items,
             "paragraphs": para_items,
             "quote_json": _quote_json(field_items),
+            "key_points": [
+                {"label": r[0], "quote": r[1]} for r in key_points
+            ],
         },
     )
 
@@ -557,6 +566,18 @@ def confirm(document_id: int, user_id: int = Depends(require_write_user)):
             log_event(conn, user_id, "cards_created", {
                 "document_id": document_id, "cards": created,
             })
+            # grounded key elements for AI grading (regenerates only when
+            # the ratio text changed; failures just leave the old set)
+            try:
+                elements = generate_ratio_elements(conn, document_id, row[0], user_id)
+                if elements is not None:
+                    log_event(conn, user_id, "ratio_elements", {
+                        "document_id": document_id, "count": len(elements),
+                    })
+            except Exception:
+                log_event(conn, user_id, "ratio_elements_failed", {
+                    "document_id": document_id,
+                })
             # default short_name from the case name if not yet set
             cur.execute(
                 "SELECT short_name FROM documents WHERE id = %s", (document_id,)

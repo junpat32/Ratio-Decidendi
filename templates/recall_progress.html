@@ -41,6 +41,15 @@
   </tbody>
 </table>
 {% endif %}
+<h2>AI grader</h2>
+{% if grader.ai_graded %}
+<p>{{ grader.ai_graded }} answers AI-graded · {{ grader.overridden }} overridden
+({{ '%.0f' % (grader.override_rate * 100) }}%): {{ grader.overridden_to_correct }} to
+correct, {{ grader.overridden_to_wrong }} to wrong.</p>
+{% else %}
+<p class="note">No AI-graded answers yet (principle cards self-grade until a
+confirmed ratio has verified key points).</p>
+{% endif %}
 <p class="note">"First attempt" = the first time you ever answered that card.
 Later reviews don't count toward these rates.</p>
 {% endblock %}

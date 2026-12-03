@@ -81,6 +81,17 @@
     {% endfor %}
     <p class="note">Values in serif are the judgment's own words. Quotes are checked
     against the cited paragraph automatically.</p>
+{% if key_points %}
+<article id="key-points">
+  <h2 style="font-size:1rem;">Key points</h2>
+  <ul style="margin:0.25rem 0 0; padding-left:1.1rem;">
+    {% for kp in key_points %}
+    <li style="margin-bottom:0.3rem;">{{ kp.label }}<br>
+      <span class="judgment-text note">“{{ kp.quote }}”</span></li>
+    {% endfor %}
+  </ul>
+</article>
+{% endif %}
   </section>
 
   <section class="pane pane-judgment hidden-tab" id="pane-judgment">

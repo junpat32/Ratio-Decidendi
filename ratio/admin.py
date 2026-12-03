@@ -200,6 +200,15 @@ def seed_demo(from_email: str, doc_ids: list[int]) -> int:
                         """,
                         (new_doc_id, new_brief_id, doc_id),
                     )
+                    # key elements for AI grading
+                    cur.execute(
+                        """
+                        INSERT INTO ratio_elements (document_id, label, quote, verified)
+                        SELECT %s, label, quote, verified
+                        FROM ratio_elements WHERE document_id = %s
+                        """,
+                        (new_doc_id, doc_id),
+                    )
                 copied += 1
                 print(f"Document {doc_id} -> demo document {new_doc_id}.")
         conn.commit()

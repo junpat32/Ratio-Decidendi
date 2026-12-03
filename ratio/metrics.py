@@ -37,8 +37,8 @@ def daily_first_attempt_recall(cur, user_id: int, days: int = 14) -> list[dict]:
     cur.execute(
         """
         SELECT to_char(a.at, 'YYYY-MM-DD') AS day,
-               count(*) FILTER (WHERE a.first_attempt) AS first_total,
-               count(*) FILTER (WHERE a.first_attempt AND a.correct) AS first_correct
+               count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill') AS first_total,
+               count(*) FILTER (WHERE a.first_attempt AND a.mode <> 'drill' AND a.correct) AS first_correct
         FROM attempts a
         JOIN users u ON u.id = a.user_id
         WHERE a.user_id = %s AND u.role <> 'demo'
@@ -51,3 +51,28 @@ def daily_first_attempt_recall(cur, user_id: int, days: int = 14) -> list[dict]:
          "rate": (r[2] / r[1]) if r[1] else 0.0}
         for r in cur.fetchall()
     ]
+
+
+def grader_override_rate(cur, user_id: int) -> dict:
+    """How often she overruled the AI grader on case_to_principle cards."""
+    cur.execute(
+        """
+        SELECT count(*) FILTER (WHERE ai_decision IS NOT NULL) AS ai_graded,
+               count(*) FILTER (WHERE overridden) AS overridden,
+               count(*) FILTER (WHERE overridden AND final_decision) AS to_correct,
+               count(*) FILTER (WHERE overridden AND NOT final_decision) AS to_wrong
+        FROM attempts a
+        JOIN users u ON u.id = a.user_id
+        WHERE a.user_id = %s AND u.role <> 'demo'
+        """,
+        (user_id,),
+    )
+    r = cur.fetchone()
+    ai_graded, overridden, to_correct, to_wrong = r
+    return {
+        "ai_graded": ai_graded,
+        "overridden": overridden,
+        "override_rate": (overridden / ai_graded) if ai_graded else 0.0,
+        "overridden_to_correct": to_correct,
+        "overridden_to_wrong": to_wrong,
+    }

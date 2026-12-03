@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
+from ratio.grader import DEMO_DAILY_CAP, demo_calls_today
 from ratio.recall import (
     HINT_FACTS,
     HINT_HOOK,
@@ -127,6 +128,9 @@ def recall_card(request: Request, card_id: int, mode: str = "review",
             card = _load_card(cur, card_id, user_id)
             if card is None:
                 raise HTTPException(status_code=404)
+            elements = []
+            if card["type"] == "case_to_principle":
+                elements = _load_elements(cur, card["document_id"])
             cards = _due_cards(cur, user_id)
             session_cards = build_session(cards)
     ids = [c["card_id"] for c in session_cards]
@@ -134,7 +138,8 @@ def recall_card(request: Request, card_id: int, mode: str = "review",
     return templates.TemplateResponse(
         request, "recall_card.html",
         {"card": card, "position": position, "total": len(session_cards),
-         "mode": "drill" if mode == "drill" else "review"},
+         "mode": "drill" if mode == "drill" else "review",
+         "elements": elements},
     )
 
 
@@ -176,7 +181,8 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
 
 def _record_attempt_and_schedule(
     cur, user_id: int, card_id: int, typed: str, correct: bool, hints_used: int,
-    latency_ms: int, mode: str = "review",
+    latency_ms: int, mode: str = "review", ai_decision: bool | None = None,
+    overridden: bool = False,
 ) -> list[int]:
     """Insert the attempt, update Leitner state, return remaining session ids.
 
@@ -205,11 +211,13 @@ def _record_attempt_and_schedule(
     cur.execute(
         """
         INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used,
-                              latency_ms, first_attempt, mode)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                              latency_ms, first_attempt, mode,
+                              ai_decision, final_decision, overridden)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (card_id, user_id, typed, correct, hints_used, latency_ms,
-         first_attempt and mode != "drill", mode),
+         first_attempt and mode != "drill", mode,
+         ai_decision, correct, overridden),
     )
     log_event(cur, user_id, "attempt", {
         "card_id": card_id, "document_id": doc_id, "correct": correct,
@@ -389,8 +397,13 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                  "rate": (r[3] / r[2]) if r[2] else 0.0}
                 for r in cur.fetchall()
             ]
+    from ratio.metrics import grader_override_rate
+    with connect() as conn:
+        with conn.cursor() as cur:
+            override = grader_override_rate(cur, user_id)
     return templates.TemplateResponse(
-        request, "recall_progress.html", {"by_day": by_day, "by_topic": by_topic},
+        request, "recall_progress.html",
+        {"by_day": by_day, "by_topic": by_topic, "grader": override},
     )
 
 
@@ -550,3 +563,155 @@ def drill_start(request: Request, user_id: int = Depends(require_user)):
             request, "recall_done.html", {"total": 0}
         )
     return RedirectResponse(f"/recall/card/{drill_cards[0]['card_id']}?mode=drill", status_code=303)
+
+
+# --- AI grading for case_to_principle -------------------------------------------
+
+def _load_elements(cur, document_id: int) -> list[dict]:
+    cur.execute(
+        "SELECT id, label, quote FROM ratio_elements WHERE document_id = %s ORDER BY id",
+        (document_id,),
+    )
+    return [{"id": r[0], "label": r[1], "quote": r[2]} for r in cur.fetchall()]
+
+
+@router.post("/card/{card_id}/ai-grade")
+def recall_ai_grade(
+    request: Request,
+    card_id: int,
+    typed_answer: str = Form(...),
+    hints_used: int = Form(0),
+    latency_ms: int = Form(0),
+    mode: str = Form("review"),
+    user_id: int = Depends(require_user),
+):
+    """AI grading of a case_to_principle answer against the ratio elements.
+
+    Falls back to self-grading on: no elements, < 5 words, timeout/invalid
+    JSON/any LLM error, or the demo daily cap. The result screen offers
+    'I was right' / 'I was wrong' overrides before scheduling.
+    """
+    demo = request.session.get("role") == "demo"
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT ca.document_id, d.short_name, d.my_hook, ca.type
+                FROM cards ca JOIN documents d ON d.id = ca.document_id
+                WHERE ca.id = %s AND ca.active AND d.user_id = %s
+                """,
+                (card_id, user_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404)
+            doc_id, short_name, my_hook, card_type = row
+            elements = _load_elements(cur, doc_id)
+
+            grades = None
+            fallback_reason = None
+            if len(typed_answer.split()) < 5:
+                fallback_reason = "answer too short (min 5 words) — self-grade"
+            elif not elements or len(elements) < 2:
+                fallback_reason = "no verified key elements — self-grade"
+            elif demo and demo_calls_today(cur, user_id) >= DEMO_DAILY_CAP:
+                fallback_reason = "demo daily AI grading limit reached — self-grade"
+            else:
+                from ratio.grader import grade_answer as llm_grade
+                from ratio.llm import LLMClient, LlmError
+
+                try:
+                    client = LLMClient.from_env()
+                    grades = llm_grade(client, elements, typed_answer)
+                    log_event(cur, user_id, "ai_grade", {
+                        "card_id": card_id, "document_id": doc_id,
+                        "graded": grades is not None,
+                    })
+                except (LlmError, Exception):
+                    grades = None
+                if grades is None:
+                    fallback_reason = "grading failed or timed out — self-grade"
+                    log_event(cur, user_id, "ai_grade_failed", {
+                        "card_id": card_id, "document_id": doc_id,
+                    })
+        conn.commit()
+
+    if grades is not None:
+        from ratio.grader import is_correct, grade_score
+
+        correct = is_correct(grades)
+        total, count = grade_score(grades)
+        # nothing scheduled yet: the result screen waits for her override
+        return templates.TemplateResponse(
+            request, "ai_grade_result.html",
+            {
+                "card": {
+                    "card_id": card_id, "document_id": doc_id,
+                    "short_name": short_name, "my_hook": my_hook,
+                    "type": card_type,
+                },
+                "typed": typed_answer, "correct": correct,
+                "elements": elements, "grades": grades,
+                "score": total, "count": count,
+                "hints_used": hints_used, "latency_ms": latency_ms,
+                "mode": mode, "fallback_reason": None,
+            },
+        )
+
+    # fallback: self-grading flow — nothing is recorded here; the result
+    # screen collects her decision and final-decision records exactly once
+    with connect() as conn:
+        with conn.cursor() as cur:
+            remaining = [c["card_id"] for c in _due_cards(cur, user_id)
+                         if c["card_id"] != card_id]
+        conn.commit()
+    return templates.TemplateResponse(
+        request, "ai_grade_result.html",
+        {
+            "card": {"card_id": card_id, "document_id": doc_id,
+                     "short_name": short_name, "my_hook": my_hook, "type": card_type},
+            "typed": typed_answer, "correct": None,
+            "elements": elements, "grades": {},
+            "score": 0, "count": 0,
+            "hints_used": hints_used, "latency_ms": latency_ms,
+            "mode": mode, "fallback_reason": fallback_reason,
+            "self_grade_remaining": remaining,
+        },
+    )
+
+
+@router.post("/card/{card_id}/final-decision")
+def recall_final_decision(
+    request: Request,
+    card_id: int,
+    final: str = Form(...),          # "correct" | "wrong"
+    ai_decision: str = Form(""),     # "true" | "false" | "" (unknown)
+    typed_answer: str = Form(""),
+    hints_used: int = Form(0),
+    latency_ms: int = Form(0),
+    mode: str = Form("review"),
+    user_id: int = Depends(require_user),
+):
+    """Scheduling uses her final decision; overrides are logged."""
+    demo = request.session.get("role") == "demo"
+    correct = final == "correct"
+    ai_dec = None
+    if ai_decision in ("true", "false"):
+        ai_dec = ai_decision == "true"
+    overridden = ai_dec is not None and ai_dec != correct
+    with connect() as conn:
+        with conn.cursor() as cur:
+            if demo:
+                remaining = [c["card_id"] for c in _due_cards(cur, user_id)
+                             if c["card_id"] != card_id]
+            else:
+                remaining = _record_attempt_and_schedule(
+                    cur, user_id, card_id, typed_answer, correct,
+                    hints_used, latency_ms,
+                    mode="review" if mode != "drill" else "drill",
+                    ai_decision=ai_dec, overridden=overridden,
+                )
+        conn.commit()
+    return RedirectResponse(
+        f"/recall/card/{remaining[0]}" if remaining else "/recall", status_code=303
+    )

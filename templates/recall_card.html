@@ -35,19 +35,63 @@
   {% endif %}
 
   {% if card.type == 'case_to_principle' %}
-  <form method="post" action="/recall/card/{{ card.card_id }}/self-grade" id="self-grade-form">
-    <input type="hidden" name="mode" value="{{ mode }}">
-    <input type="hidden" name="hints_used" id="hints_used" value="0">
-    <input type="hidden" name="got_it" id="got_it" value="true">
-    <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
-    <div id="reveal-zone" hidden>
-      <div id="hint-zone"></div>
-      <button class="outline" type="button" onclick="getHint(1)">Hint (initials)</button>
-      <hr>
-      <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
-      <button class="outline" type="submit" onclick="document.getElementById('got_it').value='false'">Missed it</button>
-    </div>
-  </form>
+    {% if elements %}
+    <form method="post" action="/recall/card/{{ card.card_id }}/ai-grade" id="answer-form">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="hints_used" id="hints_used" value="0">
+      <input type="hidden" name="latency_ms" id="latency_ms" value="0">
+      <label for="typed_answer">State the principle in your own words (at least 5 words)</label>
+      <textarea name="typed_answer" id="typed_answer" rows="3" required
+                placeholder="e.g. A court is functus officio only once the order is sealed..."></textarea>
+      <div class="card-actions">
+        <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
+        <button type="submit">Submit</button>
+      </div>
+      <div id="hint-zone" class="note" style="margin-top:0.5rem;"></div>
+      <p class="note">Your answer is checked against {{ elements | length }} key points
+      from the judgment's own ratio.</p>
+    </form>
+    <script>
+      const cardId = {{ card.card_id }};
+      let hints = 0;
+      const startedAt = Date.now();
+
+      function nextHint() {
+        const level = hints + 1;
+        getHint(level);
+        hints = level;
+        document.getElementById('hints_used').value = hints;
+      }
+
+      function getHint(level) {
+        fetch('/recall/card/' + cardId + '/hint', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: 'level=' + level,
+        }).then(r => r.text()).then(html => {
+          document.getElementById('hint-zone').innerHTML = html;
+        });
+      }
+
+      document.getElementById('answer-form').addEventListener('submit', () => {
+        document.getElementById('latency_ms').value = Date.now() - startedAt;
+      });
+    </script>
+    {% else %}
+    <form method="post" action="/recall/card/{{ card.card_id }}/self-grade" id="self-grade-form">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="hints_used" id="hints_used" value="0">
+      <input type="hidden" name="got_it" id="got_it" value="true">
+      <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
+      <div id="reveal-zone" hidden>
+        <div id="hint-zone"></div>
+        <button class="outline" type="button" onclick="getHint(1)">Hint (initials)</button>
+        <hr>
+        <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
+        <button class="outline" type="submit" onclick="document.getElementById('got_it').value='false'">Missed it</button>
+      </div>
+    </form>
+    {% endif %}
   {% else %}
   <form method="post" action="/recall/card/{{ card.card_id }}/submit" id="answer-form">
     <input type="hidden" name="mode" value="{{ mode }}">
