@@ -42,6 +42,7 @@
 </table>
 {% endif %}
 
+{% if confidence_enabled() %}
 <h2>Calibration</h2>
 {% if calibration %}
 <table>
@@ -60,11 +61,17 @@
     {% endfor %}
   </tbody>
 </table>
+{% set enough = calibration | selectattr('total', 'ge', 10) | list | length == calibration | length %}
+{% if enough and calibration | length == 3 %}
 <p class="note">A well-calibrated student is right more often when 'Sure' than
 when 'Guessing'. If 'Sure' isn't your best row, trust it less.</p>
 {% else %}
-<p class="note">No confidence data yet — pick Guess / Unsure / Sure when you
-answer a card.</p>
+<p class="note">Rates become reliable around 10 answers per level — keep going.</p>
+{% endif %}
+{% else %}
+<p class="note">No confidence data yet — rating your confidence when you answer
+helps you spot weak areas.</p>
+{% endif %}
 {% endif %}
 
 {% if sure_wrong %}

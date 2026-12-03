@@ -285,7 +285,10 @@ def next_box(
     if not correct:
         return 1
     # lucky guess: she says she was guessing — keep the box
-    if confidence == "guess":
+    # (only when the confidence feature is on)
+    from ratio.features import confidence_enabled
+
+    if confidence_enabled() and confidence == "guess":
         return box
     if hint_seq is None:
         if hints_used >= 2:

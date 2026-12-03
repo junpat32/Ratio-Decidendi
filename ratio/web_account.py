@@ -12,6 +12,9 @@ from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
 
 templates = Jinja2Templates(directory="templates")
+from ratio.features import confidence_enabled_jinja  # noqa: E402
+templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
+
 
 router = APIRouter()
 

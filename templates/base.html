@@ -182,12 +182,14 @@
     .note { font-size: 0.85rem; color: var(--ratio-muted); }
     .main-container { max-width: 72rem; }
 
-        .conf-picker { display: flex; gap: 0.5rem; }
+        {% if confidence_enabled() %}
+    .conf-picker { display: flex; gap: 0.5rem; }
     .conf-opt { display: inline-flex; align-items: center; gap: 0.3rem;
                 border: 1px solid var(--ratio-line); border-radius: 999px;
                 padding: 0.25rem 0.75rem; cursor: pointer; }
     .conf-opt:has(input:checked) { border-color: var(--ratio-accent);
                                    background: #f2f6fa; font-weight: 600; }
+    {% endif %}
 
     .demo-banner {
       background: #fff8e1; border-bottom: 1px solid #e8d48a;

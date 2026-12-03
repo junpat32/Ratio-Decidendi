@@ -27,6 +27,9 @@ load_dotenv()
 
 BASE_DIR = Path(__file__).parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+from ratio.features import confidence_enabled_jinja  # noqa: E402
+templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
+
 
 IS_PRODUCTION = os.environ.get("APP_ENV") == "production"
 

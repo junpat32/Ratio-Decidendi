@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
+from ratio.features import confidence_enabled
 from ratio.grader import DEMO_DAILY_CAP, demo_calls_today
 from ratio.recall import CONFIDENCE_LEVELS
 from ratio.recall import (
@@ -28,6 +29,16 @@ from ratio.recall import (
 )
 
 templates = Jinja2Templates(directory="templates")
+from ratio.features import confidence_enabled_jinja  # noqa: E402
+templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
+
+
+
+def _maybe_confidence(confidence: str | None) -> str | None:
+    """Confidence only counts when the feature is on."""
+    if not confidence_enabled():
+        return None
+    return confidence if confidence in CONFIDENCE_LEVELS else None
 
 router = APIRouter(prefix="/recall")
 
@@ -318,7 +329,7 @@ def recall_submit(
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, typed_answer, correct, hints_used,
                     latency_ms, mode="review" if mode != "drill" else "drill",
-                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return templates.TemplateResponse(
@@ -359,7 +370,7 @@ def recall_self_grade(
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, "", got_it == "true", hints_used, 0,
                     mode="review" if mode != "drill" else "drill",
-                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return RedirectResponse(
@@ -725,7 +736,7 @@ def recall_final_decision(
                     hints_used, latency_ms,
                     mode="review" if mode != "drill" else "drill",
                     ai_decision=ai_dec, overridden=overridden,
-                    confidence=confidence if confidence in CONFIDENCE_LEVELS else None,
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return RedirectResponse(
