@@ -24,6 +24,7 @@
 
   <p class="field-value judgment-text" id="value-{{ field.name }}">{{ field.value or '—' }}</p>
 
+  {% if request.session.get('role') != 'demo' %}
   <div class="card-actions" id="actions-{{ field.name }}">
     <button type="button" class="outline" data-edit="{{ field.name }}">Edit</button>
     {% if not field.status.startswith('verified') and not field.edited %}
@@ -31,6 +32,7 @@
     {% endif %}
   </div>
 
+  {% endif %}
   {# Edit mode: textarea + Save/Cancel, posted via HTMX #}
   <form class="edit-form" id="edit-form-{{ field.name }}" hidden
         hx-post="/review/{{ document_id }}/edit"

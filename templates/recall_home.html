@@ -6,6 +6,7 @@
   {% for subject, count in by_subject.items() %}
   <article>
     <h2>{{ subject }} <span class="pill pill-amber">{{ count }} card{{ 's' if count != 1 }} due today</span></h2>
+    {% if request.session.get('role') != 'demo' %}
     <form method="post" action="/recall/subject-settings" class="exam-form">
       <input type="hidden" name="subject" value="{{ subject }}">
       <label>Exam date (optional)
@@ -14,6 +15,7 @@
       </label>
       <button class="outline" type="submit">Save date</button>
     </form>
+    {% endif %}
   </article>
   {% endfor %}
   <a href="/recall/session" role="button" style="font-size:1.1rem;">Start today's session</a>

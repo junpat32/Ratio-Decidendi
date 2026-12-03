@@ -16,11 +16,12 @@
       </p>
     </div>
     <div>
-      {% if status in ('draft', 'confirmed') %}
+      {% if status in ('draft', 'confirmed') and request.session.get('role') != 'demo' %}
       <form method="post" action="/review/{{ document_id }}/confirm" id="confirm-form">
         <button type="submit" id="confirm-btn"
                 {% if amber_count > 0 %}disabled{% endif %}>Confirm brief</button>
       </form>
+      <p class="note"><a href="/document/{{ document_id }}/delete">Delete this case</a></p>
       {% if amber_count > 0 %}
       <p class="note" id="confirm-note">
         {{ amber_count }} field{{ 's' if amber_count != 1 }} still need{{ 's' if amber_count == 1 }}
@@ -30,6 +31,7 @@
       {% endif %}
     </div>
   </div>
+  {% if request.session.get('role') != 'demo' %}
   <details class="meta-details">
     <summary class="note">Case tags (short name, subject, topic — used by the recall trainer)</summary>
     <form method="post" action="/recall/document/{{ document_id }}/meta" class="meta-form"
@@ -46,6 +48,7 @@
       <button class="outline" type="submit" style="align-self:end;">Save tags</button>
     </form>
   </details>
+  {% endif %}
 </div>
 
 {% if status == 'processing' %}

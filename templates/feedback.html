@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Feedback — Ratio{% endblock %}
+{% block content %}
+<h1>Something wrong?</h1>
+{% if saved %}
+<article>
+  <h2><span class="pill pill-green">Sent</span> Thank you</h2>
+  <p>Your note was saved — the developer reads every one.</p>
+  <a href="{{ page_url or '/cases' }}" role="button" class="outline">Back</a>
+</article>
+{% else %}
+<form method="post" action="/feedback">
+  <input type="hidden" name="page_url" value="{{ page_url }}">
+  {% if document_id %}<input type="hidden" name="document_id" value="{{ document_id }}">{% endif %}
+  <label for="text">What happened?</label>
+  <textarea name="text" id="text" rows="5" required
+            placeholder="e.g. The quote highlight on the holding field pointed at the wrong paragraph."></textarea>
+  {% if error %}<p style="color:#c62828;">{{ error }}</p>{% endif %}
+  <button type="submit">Send</button>
+</form>
+<p class="note">Your note includes the page you were on{% if document_id %} and this case{% endif %}.</p>
+{% endif %}
+{% endblock %}

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from ratio.auth import require_user
+from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
 from ratio.recall import (
     build_session,
@@ -234,6 +234,7 @@ def recall_submit(
     latency_ms: int = Form(0),
     user_id: int = Depends(require_user),
 ):
+    demo = request.session.get("role") == "demo"
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -266,9 +267,14 @@ def recall_submit(
             )
             candidates = [(r[0], r[1] or "", r[2] or "") for r in cur.fetchall()]
             correct, matched_doc = grade_case_answer(typed_answer, candidates)
-            remaining = _record_attempt_and_schedule(
-                cur, user_id, card_id, typed_answer, correct, hints_used, latency_ms
-            )
+            if demo:
+                # stateless: grade and show the result, store nothing
+                remaining = [c["card_id"] for c in _due_cards(cur, user_id)
+                             if c["card_id"] != card_id]
+            else:
+                remaining = _record_attempt_and_schedule(
+                    cur, user_id, card_id, typed_answer, correct, hints_used, latency_ms
+                )
         conn.commit()
     return templates.TemplateResponse(
         request, "recall_result.html",
@@ -289,16 +295,23 @@ def recall_submit(
 
 @router.post("/card/{card_id}/self-grade")
 def recall_self_grade(
+    request: Request,
     card_id: int,
     got_it: str = Form(...),
     hints_used: int = Form(0),
     user_id: int = Depends(require_user),
 ):
+    demo = request.session.get("role") == "demo"
     with connect() as conn:
         with conn.cursor() as cur:
-            remaining = _record_attempt_and_schedule(
-                cur, user_id, card_id, "", got_it == "true", hints_used, 0
-            )
+            if demo:
+                # stateless: record nothing, just advance
+                remaining = [c["card_id"] for c in _due_cards(cur, user_id)
+                             if c["card_id"] != card_id]
+            else:
+                remaining = _record_attempt_and_schedule(
+                    cur, user_id, card_id, "", got_it == "true", hints_used, 0
+                )
         conn.commit()
     return RedirectResponse(
         f"/recall/card/{remaining[0]}" if remaining else "/recall", status_code=303
@@ -351,9 +364,10 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
 
 @router.post("/subject-settings")
 def set_subject_settings(
+    request: Request,
     subject: str = Form(...),
     exam_date: str = Form(""),
-    user_id: int = Depends(require_user),
+    user_id: int = Depends(require_write_user),
 ):
     parsed = None
     if exam_date:
@@ -382,7 +396,7 @@ def update_document_meta(
     short_name: str = Form(""),
     subject: str = Form(""),
     topic: str = Form(""),
-    user_id: int = Depends(require_user),
+    user_id: int = Depends(require_write_user),
 ):
     with connect() as conn:
         with conn.cursor() as cur:

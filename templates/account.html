@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Account — Ratio{% endblock %}
+{% block content %}
+<h1>Account</h1>
+<p><strong>{{ email }}</strong> · role: {{ role }}</p>
+
+{% if changed %}
+<article><p><span class="pill pill-green">Saved</span> Your password has been changed.</p></article>
+{% endif %}
+
+{% if role != 'demo' %}
+<h2>Change password</h2>
+<form method="post" action="/account/password">
+  <label>Current password
+    <input type="password" name="current_password" required>
+  </label>
+  <label>New password (at least 10 characters)
+    <input type="password" name="new_password" required minlength="10">
+  </label>
+  {% if error %}<p style="color:#c62828;">{{ error }}</p>{% endif %}
+  <button type="submit">Change password</button>
+</form>
+{% else %}
+<p class="note">Demo accounts can't change settings.</p>
+{% endif %}
+{% endblock %}

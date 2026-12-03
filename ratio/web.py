@@ -15,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from starlette.middleware.sessions import SessionMiddleware
 
-from ratio.auth import current_user_id, require_user
+from ratio.auth import current_user_id, require_user, require_write_user
 from ratio.db import connect, log_event, apply_migrations
 from ratio.parse import ScannedPdfError
 from ratio.recall import create_cards_for_brief, make_short_name
@@ -43,8 +43,10 @@ app.add_middleware(
 )
 
 from ratio.web_recall import router as recall_router  # noqa: E402
+from ratio.web_account import router as account_router  # noqa: E402
 
 app.include_router(recall_router)
+app.include_router(account_router)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
@@ -123,7 +125,7 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, password_hash FROM users WHERE email = %s",
+                "SELECT id, password_hash, role FROM users WHERE email = %s",
                 (email.strip().lower(),),
             )
             row = cur.fetchone()
@@ -131,7 +133,7 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
         return templates.TemplateResponse(
             request, "login.html", {"error": "Wrong email or password."}, status_code=401
         )
-    user_id, password_hash = row
+    user_id, password_hash, role = row
     try:
         ph.verify(password_hash, password)
     except VerifyMismatchError:
@@ -139,8 +141,31 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
             request, "login.html", {"error": "Wrong email or password."}, status_code=401
         )
     request.session["user_id"] = user_id
+    request.session["role"] = role
     with connect() as conn:
         log_event(conn, user_id, "login", {"email": email.strip().lower()})
+        conn.commit()
+    return RedirectResponse("/cases", status_code=303)
+
+
+@app.post("/login/demo")
+def login_demo(request: Request):
+    """One-click demo: shared read-only account for public judgments."""
+    DEMO_LOGIN_EMAIL = "demo@ratio.app"
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM users WHERE email = %s AND role = 'demo'", (DEMO_LOGIN_EMAIL,))
+            row = cur.fetchone()
+    if row is None:
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"error": "Demo isn't set up yet — ask the administrator to seed it."},
+            status_code=503,
+        )
+    request.session["user_id"] = row[0]
+    request.session["role"] = "demo"
+    with connect() as conn:
+        log_event(conn, row[0], "login", {"email": DEMO_LOGIN_EMAIL, "demo": True})
         conn.commit()
     return RedirectResponse("/cases", status_code=303)
 
@@ -205,7 +230,7 @@ def upload_form(request: Request, user_id: int = Depends(require_user)):
 async def upload(
     request: Request,
     background_tasks: BackgroundTasks,
-    user_id: int = Depends(require_user),
+    user_id: int = Depends(require_write_user),
     file: UploadFile = Form(...),
 ):
     pdf_bytes = await file.read()
@@ -287,7 +312,7 @@ def upload_status(document_id: int, request: Request, user_id: int = Depends(req
 
 
 @app.post("/retry/{document_id}")
-def retry(request: Request, document_id: int, background_tasks: BackgroundTasks, user_id: int = Depends(require_user)):
+def retry(request: Request, document_id: int, background_tasks: BackgroundTasks, user_id: int = Depends(require_write_user)):
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -316,10 +341,15 @@ def retry(request: Request, document_id: int, background_tasks: BackgroundTasks,
     )
 
 
-def _request_stub():
+def _request_stub(session: dict | None = None):
+    """Minimal request for rendering partial templates (session included so
+    templates can check the demo role)."""
     from starlette.requests import Request
 
-    scope = {"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""}
+    scope = {
+        "type": "http", "method": "GET", "path": "/", "headers": [],
+        "query_string": b"", "session": session or {},
+    }
     return Request(scope)
 
 
@@ -423,10 +453,11 @@ def pretty_name(name: str) -> str:
 
 @app.post("/review/{document_id}/edit")
 def edit_field(
+    request: Request,
     document_id: int,
     name: str = Form(...),
     value: str = Form(...),
-    user_id: int = Depends(require_user),
+    user_id: int = Depends(require_write_user),
 ):
     with connect() as conn:
         with conn.cursor() as cur:
@@ -458,7 +489,7 @@ def edit_field(
             })
         conn.commit()
     return templates.TemplateResponse(
-        _request_stub(), "_field_row.html",
+        _request_stub(request.session), "_field_row.html",
         {
             "document_id": document_id,
             "field": {
@@ -474,7 +505,7 @@ def edit_field(
 def looks_right(
     document_id: int,
     name: str = Form(...),
-    user_id: int = Depends(require_user),
+    user_id: int = Depends(require_write_user),
 ):
     """She accepts an unverified field as-is after checking the source."""
     with connect() as conn:
@@ -501,7 +532,7 @@ def looks_right(
 
 
 @app.post("/review/{document_id}/confirm")
-def confirm(document_id: int, user_id: int = Depends(require_user)):
+def confirm(document_id: int, user_id: int = Depends(require_write_user)):
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(

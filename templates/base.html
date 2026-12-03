@@ -179,17 +179,35 @@
     .muted { color: var(--ratio-muted); }
     .note { font-size: 0.85rem; color: var(--ratio-muted); }
     .main-container { max-width: 72rem; }
+
+    .demo-banner {
+      background: #fff8e1; border-bottom: 1px solid #e8d48a;
+      color: #7a5c00; text-align: center; padding: 0.4rem 1rem;
+      font-size: 0.9rem;
+    }
+    .site-footer {
+      border-top: 1px solid var(--ratio-line); margin-top: 2rem;
+      padding: 0.75rem 0 1.5rem; font-size: 0.85rem; color: var(--ratio-muted);
+      display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    }
+    .site-footer a { color: var(--ratio-accent); }
   </style>
 </head>
 <body>
+  {% if request.session.get('role') == 'demo' %}
+  <div class="demo-banner" role="note">
+    Demo: public judgments only. Students get their own private case bank.
+  </div>
+  {% endif %}
   <header class="app-header">
     <nav class="container main-container">
       <span class="brand">Ratio</span>
       {% if request.session.get('user_id') %}
       <span>
-        <a href="/upload">Upload</a>
+        {% if request.session.get('role') != 'demo' %}<a href="/upload">Upload</a>{% endif %}
         <a href="/cases">My cases</a>
         <a href="/recall">Recall</a>
+        <a href="/account">Account</a>
         <form method="post" action="/logout">
           <button class="linkish" type="submit">Log out</button>
         </form>
@@ -200,5 +218,13 @@
   <main class="container main-container">
     {% block content %}{% endblock %}
   </main>
+  <footer class="site-footer">
+    <div class="container main-container" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:1rem;">
+      <span>Ratio — case briefs with quotes the app checks itself.</span>
+      {% if request.session.get('user_id') %}
+      <a href="/feedback?page_url={{ request.url.path }}">Something wrong?</a>
+      {% endif %}
+    </div>
+  </footer>
 </body>
 </html>

@@ -5,9 +5,13 @@
 {% if not items %}
 <article>
   <h2>Nothing here yet</h2>
+  {% if request.session.get('role') == 'demo' %}
+  <p>The demo hasn't been seeded with any judgments yet.</p>
+  {% else %}
   <p>Upload your first judgment and Ratio will draft a case brief,
   checking every quote against the judgment's own paragraphs.</p>
   <a href="/upload" role="button">Upload your first judgment</a>
+  {% endif %}
 </article>
 {% else %}
 <table class="case-table">
