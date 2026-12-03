@@ -84,6 +84,21 @@ helps you spot weak areas.</p>
 </ul>
 {% endif %}
 
+{% if mixed %}
+<h2>Which law applies?</h2>
+<p>{{ mixed.total }} first attempts · {{ '%.0f' % (mixed.rate * 100) }}% correct overall</p>
+{% if mixed.by_subject %}
+<table>
+  <thead><tr><th>Subject</th><th>First attempts</th><th>Correct</th></tr></thead>
+  <tbody>
+    {% for subject, s in mixed.by_subject.items() %}
+    <tr><td>{{ subject }}</td><td>{{ s.total }}</td><td>{{ '%.0f' % (s.rate * 100) }}%</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
+
 <h2>AI grader</h2>
 {% if grader.ai_graded %}
 <p>{{ grader.ai_graded }} answers AI-graded · {{ grader.overridden }} overridden

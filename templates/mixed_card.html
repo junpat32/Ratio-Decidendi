@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Which law applies? — Ratio{% endblock %}
+{% block content %}
+<h1>Which law applies?</h1>
+{% if total %}
+<p class="progress-line">Card {{ position }} of {{ total }}{% if card.subject %} · {{ card.subject }}{% endif %}</p>
+{% endif %}
+<article>
+  <h2>These facts belong to which area of law?</h2>
+  <p class="judgment-text">{{ card.cue_value }}</p>
+  <form method="post" action="/mixed/card/{{ card.card_id }}/submit" id="answer-form">
+    <input type="hidden" name="latency_ms" id="latency_ms" value="0">
+    <label for="typed_answer">Your answer</label>
+    <select name="typed_answer" id="typed_answer" required>
+      <option value="" disabled selected>Choose a topic…</option>
+      {% for o in options %}
+      <option value="{{ o }}">{{ o }}</option>
+      {% endfor %}
+    </select>
+    {% if confidence_enabled() %}
+    <label>How confident are you? <span class="note">(optional)</span>
+      <div class="conf-picker" role="radiogroup">
+        <label class="conf-opt"><input type="radio" name="confidence" value="guess"> Guess</label>
+        <label class="conf-opt"><input type="radio" name="confidence" value="unsure"> Unsure</label>
+        <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+      </div>
+    </label>
+    <p class="note conf-nudge">Rating your confidence helps you spot weak areas.</p>
+    {% endif %}
+    <button type="submit">Submit</button>
+  </form>
+</article>
+<script>
+  const startedAt = Date.now();
+  document.getElementById('answer-form').addEventListener('submit', () => {
+    document.getElementById('latency_ms').value = Date.now() - startedAt;
+  });
+</script>
+{% endblock %}

@@ -27,9 +27,10 @@ load_dotenv()
 
 BASE_DIR = Path(__file__).parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-from ratio.features import confidence_enabled_jinja, slides_enabled  # noqa: E402
+from ratio.features import confidence_enabled_jinja, slides_enabled, mixed_enabled  # noqa: E402
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
 templates.env.globals["slides_enabled"] = slides_enabled
+templates.env.globals["mixed_enabled"] = mixed_enabled
 
 
 IS_PRODUCTION = os.environ.get("APP_ENV") == "production"
@@ -51,10 +52,12 @@ app.add_middleware(
 from ratio.web_recall import router as recall_router  # noqa: E402
 from ratio.web_account import router as account_router  # noqa: E402
 from ratio.web_slides import router as slides_router  # noqa: E402
+from ratio.web_mixed import router as mixed_router  # noqa: E402
 
 app.include_router(recall_router)
 app.include_router(account_router)
 app.include_router(slides_router)
+app.include_router(mixed_router)
 
 # installable web app assets (manifest, icons, service worker)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")

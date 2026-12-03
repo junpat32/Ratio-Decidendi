@@ -31,8 +31,9 @@ from ratio.recall import (
 templates = Jinja2Templates(directory="templates")
 from ratio.features import confidence_enabled_jinja  # noqa: E402
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
-from ratio.features import slides_enabled  # noqa: E402
+from ratio.features import mixed_enabled, slides_enabled  # noqa: E402
 templates.env.globals["slides_enabled"] = slides_enabled
+templates.env.globals["mixed_enabled"] = mixed_enabled
 
 
 
@@ -426,15 +427,20 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                 for r in cur.fetchall()
             ]
     from ratio.metrics import calibration, grader_override_rate, sure_wrong_cards
+    from ratio.features import mixed_enabled
+    mixed_stats = None
     with connect() as conn:
         with conn.cursor() as cur:
             override = grader_override_rate(cur, user_id)
             calib = calibration(cur, user_id)
             sure_wrong = sure_wrong_cards(cur, user_id)
+            if mixed_enabled():
+                from ratio.metrics import mixed_topic_accuracy
+                mixed_stats = mixed_topic_accuracy(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_progress.html",
         {"by_day": by_day, "by_topic": by_topic, "grader": override,
-         "calibration": calib, "sure_wrong": sure_wrong},
+         "calibration": calib, "sure_wrong": sure_wrong, "mixed": mixed_stats},
     )
 
 

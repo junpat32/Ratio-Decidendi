@@ -95,6 +95,16 @@ def create_cards_for_brief(conn, document_id: int, brief_id: int) -> int:
         case_name = fields.get("case_name")
         if case_name and case_name[1].strip():
             wanted.append(("case_to_principle", case_name[0]))
+        # FEATURE_MIXED: facts -> topic card (only documents with a topic)
+        from ratio.features import mixed_enabled
+
+        if mixed_enabled():
+            cur.execute(
+                "SELECT topic FROM documents WHERE id = %s", (document_id,)
+            )
+            doc_topic = (cur.fetchone() or ("",))[0]
+            if doc_topic.strip() and facts and facts[1].strip():
+                wanted.append(("facts_to_topic", facts[0]))
 
         wanted_keys = {(card_type, cue_field_id) for card_type, cue_field_id in wanted}
 

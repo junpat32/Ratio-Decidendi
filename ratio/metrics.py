@@ -119,3 +119,38 @@ def sure_wrong_cards(cur, user_id: int, limit: int = 10) -> list[dict]:
         {"card_id": r[0], "short_name": r[1] or "(unnamed)", "type": r[2],
          "at": r[3]} for r in cur.fetchall()
     ]
+
+
+def mixed_topic_accuracy(cur, user_id: int) -> dict:
+    """First-attempt accuracy for facts_to_topic cards, overall and by
+    subject. Excludes demo and drill/mixed-mode double counting: only
+    first attempts count."""
+    cur.execute(
+        """
+        SELECT d.subject,
+               count(*) FILTER (WHERE a.first_attempt) AS total,
+               count(*) FILTER (WHERE a.first_attempt AND a.correct) AS correct
+        FROM attempts a
+        JOIN cards ca ON ca.id = a.card_id
+        JOIN documents d ON d.id = ca.document_id
+        JOIN users u ON u.id = a.user_id
+        WHERE a.user_id = %s AND u.role <> 'demo'
+          AND ca.type = 'facts_to_topic' AND a.mode <> 'drill'
+        GROUP BY 1
+        """
+    ,
+        (user_id,),
+    )
+    by_subject = {}
+    total = correct = 0
+    for subject, t, c in cur.fetchall():
+        by_subject[subject or "Untagged"] = {"total": t, "correct": c,
+                                             "rate": (c / t) if t else 0.0}
+        total += t
+        correct += c
+    return {
+        "by_subject": by_subject,
+        "total": total,
+        "correct": correct,
+        "rate": (correct / total) if total else 0.0,
+    }

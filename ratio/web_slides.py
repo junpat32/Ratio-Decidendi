@@ -27,8 +27,9 @@ from ratio.slides import (
 
 templates = Jinja2Templates(directory="templates")
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
-from ratio.features import slides_enabled  # noqa: E402
+from ratio.features import mixed_enabled, slides_enabled  # noqa: E402
 templates.env.globals["slides_enabled"] = slides_enabled
+templates.env.globals["mixed_enabled"] = mixed_enabled
 
 router = APIRouter(prefix="/slides")
 
@@ -181,7 +182,7 @@ def file_sha256_of(pdf_bytes: bytes) -> str:
 
 
 def _slides_on() -> bool:
-    from ratio.features import slides_enabled
+    from ratio.features import mixed_enabled, slides_enabled
 
     return slides_enabled()
 

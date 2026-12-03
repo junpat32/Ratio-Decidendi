@@ -36,3 +36,9 @@ def slides_enabled() -> bool:
     """FEATURE_SLIDES: lecture slide decks (upload, extraction, review,
     slide cards, pre-lecture mode)."""
     return _is_on("FEATURE_SLIDES")
+
+
+def mixed_enabled() -> bool:
+    """FEATURE_MIXED: 'Which law applies?' mixed practice (facts_to_topic
+    cards, mixed sessions, chaining, topic metrics)."""
+    return _is_on("FEATURE_MIXED")
