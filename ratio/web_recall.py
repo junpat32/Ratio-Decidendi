@@ -426,8 +426,9 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                 for r in cur.fetchall()
             ]
     from ratio.metrics import calibration, grader_override_rate, sure_wrong_cards
-    from ratio.features import mixed_enabled
+    from ratio.features import mixed_enabled, problems_enabled
     mixed_stats = None
+    problem_stats = None
     with connect() as conn:
         with conn.cursor() as cur:
             override = grader_override_rate(cur, user_id)
@@ -436,10 +437,14 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
             if mixed_enabled():
                 from ratio.metrics import mixed_topic_accuracy
                 mixed_stats = mixed_topic_accuracy(cur, user_id)
+            if problems_enabled():
+                from ratio.metrics import problems_stats
+                problem_stats = problems_stats(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_progress.html",
         {"by_day": by_day, "by_topic": by_topic, "grader": override,
-         "calibration": calib, "sure_wrong": sure_wrong, "mixed": mixed_stats},
+         "calibration": calib, "sure_wrong": sure_wrong, "mixed": mixed_stats,
+         "problems": problem_stats},
     )
 
 

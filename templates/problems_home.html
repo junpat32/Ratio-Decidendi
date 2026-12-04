@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Problems — Ratio{% endblock %}
+{% block content %}
+<h1>Problem questions</h1>
+{% if not problems %}
+<article>
+  <h2>No problems yet</h2>
+  <p>Paste a tutorial question, build an issue checklist from your
+  confirmed cases and rules, then practise your answer.</p>
+  <a href="/problems/new" role="button">New problem</a>
+</article>
+{% else %}
+<a href="/problems/new" role="button" class="outline">New problem</a>
+<table>
+  <thead><tr><th>Question</th><th>Subject</th><th>Issues</th><th>Added</th><th></th></tr></thead>
+  <tbody>
+    {% for p in problems %}
+    <tr>
+      <td><a href="/problems/{{ p.id }}">{{ p.text }}</a></td>
+      <td class="note">{{ p.subject or '—' }}</td>
+      <td>{{ p.issues }}</td>
+      <td class="note">{{ p.created }}</td>
+      <td><a href="/problems/{{ p.id }}">Open</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

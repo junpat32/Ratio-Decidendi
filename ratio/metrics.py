@@ -154,3 +154,51 @@ def mixed_topic_accuracy(cur, user_id: int) -> dict:
         "correct": correct,
         "rate": (correct / total) if total else 0.0,
     }
+
+
+def problems_stats(cur, user_id: int) -> dict:
+    """Problem practice: attempts, average issues spotted, most-missed
+    linked items. Excludes demo by user filter."""
+    attempts = 0
+    spotted_total = 0
+    spotted_count = 0
+    cur.execute(
+        "SELECT pa.id, pa.ai_result_json, pa.overrides_json, pa.fallback "
+        "FROM problem_attempts pa "
+        "JOIN problems p ON p.id = pa.problem_id WHERE p.user_id = %s",
+        (user_id,),
+    )
+    rows = cur.fetchall()
+    attempts = len(rows)
+    for attempt_id, ai_json, overrides_json, fallback in rows:
+        if fallback or not ai_json:
+            continue
+        marks = ai_json if isinstance(ai_json, dict) else {}
+        overrides = overrides_json or {}
+        for issue_id, m in marks.items():
+            if str(issue_id) in (overrides or {}):
+                continue  # overridden: she says she covered it
+            if m.get("spotted") in ("yes",):
+                spotted_total += 1
+            spotted_count += 1
+    # most-missed linked items: issues marked 'no'/'partly' for spotted
+    cur.execute(
+        """
+        SELECT i.linked_kind, i.linked_id, count(*) AS missed
+        FROM problem_attempts pa
+        JOIN problems p ON p.id = pa.problem_id
+        CROSS JOIN LATERAL jsonb_each_text(pa.ai_result_json) AS m(issue_id, mark)
+        JOIN problem_issues i ON i.problem_id = pa.problem_id
+              AND i.id::text = m.issue_id AND i.active
+        WHERE p.user_id = %s AND pa.fallback = FALSE
+          AND (m.mark::jsonb->>'spotted') IN ('no', 'partly')
+        GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 5
+        """,
+        (user_id,),
+    )
+    missed = [(r[0], r[1], r[2]) for r in cur.fetchall()]
+    return {
+        "attempts": attempts,
+        "avg_spotted": (spotted_total / spotted_count) if spotted_count else 0.0,
+        "most_missed": missed,
+    }

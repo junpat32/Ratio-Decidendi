@@ -99,6 +99,22 @@ helps you spot weak areas.</p>
 {% endif %}
 {% endif %}
 
+{% if problems %}
+<div id="problem_stats_panel">
+<h2>Problem practice</h2>
+<p>{{ problems.attempts }} attempt{{ 's' if problems.attempts != 1 }} ·
+average issues spotted {{ '%.0f' % (problems.avg_spotted * 100) }}%</p>
+{% if problems.most_missed %}
+<p class="note">Most missed:</p>
+<ul>
+  {% for kind, item_id, missed in problems.most_missed %}
+  <li>{{ kind }} {{ item_id }} — missed {{ missed }} time{{ 's' if missed != 1 }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endif %}
+
 <h2>AI grader</h2>
 {% if grader.ai_graded %}
 <p>{{ grader.ai_graded }} answers AI-graded · {{ grader.overridden }} overridden

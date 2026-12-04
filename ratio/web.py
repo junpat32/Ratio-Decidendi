@@ -50,11 +50,13 @@ from ratio.web_recall import router as recall_router  # noqa: E402
 from ratio.web_account import router as account_router  # noqa: E402
 from ratio.web_slides import router as slides_router  # noqa: E402
 from ratio.web_mixed import router as mixed_router  # noqa: E402
+from ratio.web_problems import router as problems_router  # noqa: E402
 
 app.include_router(recall_router)
 app.include_router(account_router)
 app.include_router(slides_router)
 app.include_router(mixed_router)
+app.include_router(problems_router)
 
 # installable web app assets (manifest, icons, service worker)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")

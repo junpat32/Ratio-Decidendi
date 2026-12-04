@@ -42,3 +42,9 @@ def mixed_enabled() -> bool:
     """FEATURE_MIXED: 'Which law applies?' mixed practice (facts_to_topic
     cards, mixed sessions, chaining, topic metrics)."""
     return _is_on("FEATURE_MIXED")
+
+
+def problems_enabled() -> bool:
+    """FEATURE_PROBLEMS: problem-question practice (checklists, AI issue
+    spotting against her confirmed bank, feedback)."""
+    return _is_on("FEATURE_PROBLEMS")

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Feedback — Ratio{% endblock %}
+{% block content %}
+<h1>Practice feedback</h1>
+<div class="demo-banner" role="note">Practice feedback, not a grade.</div>
+
+{% if fallback %}
+<article>
+  <h2>Self-review mode</h2>
+  <p>The AI marker wasn't available, so this is your checklist to mark
+  yourself against. Nothing was lost.</p>
+</article>
+{% endif %}
+
+<div class="review-grid">
+  <section class="pane pane-brief">
+    <h2>Your answer</h2>
+    <p class="judgment-text">{{ answer_text }}</p>
+    <h2>Issues</h2>
+    {% for i in issues %}
+    <div class="field-card">
+      <div class="field-head"><strong>{{ i.label }}</strong>
+        <span class="note">· {{ i.kind }}: {{ i.linked_name }}</span></div>
+      {% if not fallback and marks.get(i.id | string) %}
+      {% set m = marks.get(i.id | string) %}
+      <p>Spotted: {{ m.spotted }} · Rule stated: {{ m.rule_stated }} ·
+         Applied: {{ m.applied_to_facts }} · Conclusion: {{ m.conclusion }}</p>
+      {% if request.session.get('role') != 'demo' %}
+      <form hx-post="/problems/{{ problem.id }}/attempt/0/override"
+            hx-swap="none">
+        <input type="hidden" name="issue_id" value="{{ i.id }}">
+        <button class="outline" type="submit">I did cover this</button>
+      </form>
+      {% endif %}
+      {% else %}
+      <p class="note">Not marked — check it yourself{% if not fallback %} (unrecognised){% endif %}.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  <section class="pane pane-judgment">
+    <h2>Your confirmed materials</h2>
+    {% for i in issues %}
+    <div class="para-anchor">
+      <strong>{{ i.linked_name }}</strong>
+      <p class="para-text">{{ i.linked_quote }}</p>
+    </div>
+    {% endfor %}
+  </section>
+</div>
+<a href="/problems/{{ problem.id }}" role="button" class="outline">Back to the problem</a>
+{% endblock %}
