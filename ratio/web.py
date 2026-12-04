@@ -18,6 +18,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ratio.auth import current_user_id, require_user, require_write_user
 from ratio.db import connect, log_event, apply_migrations
+from ratio.template_env import shared_templates
+templates = shared_templates()
 from ratio.grader import generate_ratio_elements
 from ratio.parse import ScannedPdfError
 from ratio.recall import create_cards_for_brief, make_short_name
@@ -26,11 +28,6 @@ from ratio.service import friendly_error, ingest_document, run_extraction
 load_dotenv()
 
 BASE_DIR = Path(__file__).parent.parent
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-from ratio.features import confidence_enabled_jinja, slides_enabled, mixed_enabled  # noqa: E402
-templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
-templates.env.globals["slides_enabled"] = slides_enabled
-templates.env.globals["mixed_enabled"] = mixed_enabled
 
 
 IS_PRODUCTION = os.environ.get("APP_ENV") == "production"
@@ -575,6 +572,13 @@ def confirm(document_id: int, user_id: int = Depends(require_write_user)):
             log_event(conn, user_id, "cards_created", {
                 "document_id": document_id, "cards": created,
             })
+            # FEATURE_MIXED: backfill facts_to_topic cards on confirm
+            from ratio.features import mixed_enabled
+
+            if mixed_enabled():
+                from ratio.web_mixed import backfill_topic_cards
+
+                backfill_topic_cards(cur, user_id)
             # grounded key elements for AI grading (regenerates only when
             # the ratio text changed; failures just leave the old set)
             try:

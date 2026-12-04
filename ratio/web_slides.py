@@ -14,6 +14,8 @@ from fastapi.templating import Jinja2Templates
 
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
+from ratio.template_env import shared_templates
+templates = shared_templates()
 from ratio.features import confidence_enabled_jinja
 from ratio.llm import LLMClient, LlmError, PROMPT_VERSION, cache_key, file_sha256
 from ratio.recall import make_short_name, grade_case_answer
@@ -25,7 +27,6 @@ from ratio.slides import (
     verify_items,
 )
 
-templates = Jinja2Templates(directory="templates")
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
 from ratio.features import mixed_enabled, slides_enabled  # noqa: E402
 templates.env.globals["slides_enabled"] = slides_enabled

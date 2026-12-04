@@ -138,11 +138,17 @@ def test_minimum_topics_gate(client):
     assert r.status_code == 200
     assert b"Needs more topics" in r.content
     assert client.get("/mixed/session", follow_redirects=False).status_code == 404
-    # 3 distinct topics: available
-    _seed_confirmed_docs.__wrapped__ if False else None
+    # 3 distinct topics: available (after the sanctioned backfill —
+    # GET requests never write)
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         conn.execute("DELETE FROM documents WHERE file_sha256 LIKE 'mixedtest%'")
     _seed_confirmed_docs(client, count=3)
+    _create_cards_for_docs()
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        with conn.cursor() as cur:
+            from ratio.web_mixed import backfill_topic_cards
+            backfill_topic_cards(cur, 1)
+        conn.commit()
     r = client.get("/mixed")
     assert b"Start mixed session" in r.content
 

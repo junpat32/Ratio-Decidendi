@@ -12,6 +12,8 @@ Commands:
         and cards into the shared demo account, creating it if needed.
     feedback
         list feedback, newest first
+    backfill-topic-cards
+        create facts_to_topic cards for all confirmed briefs (FEATURE_MIXED)
 """
 
 import getpass
@@ -222,6 +224,27 @@ def seed_demo(from_email: str, doc_ids: list[int]) -> int:
     return 0
 
 
+def backfill_topic_cards_command() -> int:
+    """Create facts_to_topic cards for every confirmed brief with a topic
+    (upsert; requires FEATURE_MIXED logic but safe to run anytime)."""
+    from ratio.features import mixed_enabled
+    from ratio.web_mixed import backfill_topic_cards
+
+    if not mixed_enabled():
+        print("FEATURE_MIXED is off — no topic cards created.")
+        return 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM users")
+            users = [r[0] for r in cur.fetchall()]
+            total = 0
+            for user_id in users:
+                total += backfill_topic_cards(cur, user_id)
+        conn.commit()
+    print(f"Backfilled {total} facts_to_topic card(s).")
+    return 0
+
+
 def list_feedback() -> int:
     with connect() as conn:
         with conn.cursor() as cur:
@@ -301,6 +324,8 @@ def main(argv: list[str] | None = None) -> int:
         return seed_demo(from_email, docs)
     if command == "feedback":
         return list_feedback()
+    if command == "backfill-topic-cards":
+        return backfill_topic_cards_command()
     print(f"Unknown command: {command}")
     print(__doc__)
     return 2

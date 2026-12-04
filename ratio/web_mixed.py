@@ -6,6 +6,8 @@ from fastapi.templating import Jinja2Templates
 
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
+from ratio.template_env import shared_templates
+templates = shared_templates()
 from ratio.features import (
     confidence_enabled_jinja,
     mixed_enabled,
@@ -22,7 +24,6 @@ from ratio.mixed import (
 from ratio.recall import grade_case_answer
 from ratio.recall import hint_sequence, next_box, next_due
 
-templates = Jinja2Templates(directory="templates")
 templates.env.globals["confidence_enabled"] = confidence_enabled_jinja
 templates.env.globals["slides_enabled"] = slides_enabled
 templates.env.globals["mixed_enabled"] = mixed_enabled
@@ -85,8 +86,8 @@ def mixed_home(request: Request, user_id: int = Depends(require_user)):
     with connect() as conn:
         with conn.cursor() as cur:
             topics = _user_topic_map(cur, user_id)
-            # ensure backfill so her confirmed briefs all have cards
-            backfill_topic_cards(cur, user_id)
+            # (backfill happens on confirm and via the admin command —
+            # GET requests never write)
             # due facts_to_topic cards
             cur.execute(
                 """
@@ -100,7 +101,6 @@ def mixed_home(request: Request, user_id: int = Depends(require_user)):
                 (user_id, user_id),
             )
             due = len(cur.fetchall())
-        conn.commit()
     doc_rows = [{"topic": t["topic"]} for t in topics.values()]
     topic_count = distinct_topics(doc_rows)
     available = topic_count >= MIN_DISTINCT_TOPICS
@@ -121,7 +121,6 @@ def mixed_session(request: Request, user_id: int = Depends(require_user)):
             topics = _user_topic_map(cur, user_id)
             if distinct_topics([{"topic": t["topic"]} for t in topics.values()]) < MIN_DISTINCT_TOPICS:
                 raise HTTPException(status_code=404)
-            backfill_topic_cards(cur, user_id)
             cur.execute(
                 """
                 SELECT ca.id, ca.document_id, d.topic, d.subject, bf.value AS cue_value
@@ -138,7 +137,6 @@ def mixed_session(request: Request, user_id: int = Depends(require_user)):
             )
             keys = ["card_id", "document_id", "topic", "subject", "cue_value"]
             cards = [dict(zip(keys, r)) for r in cur.fetchall()]
-        conn.commit()
     if not cards:
         return templates.TemplateResponse(
             request, "mixed_done.html", {"total": 0}
