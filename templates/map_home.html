@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Case map — Ratio{% endblock %}
+{% block content %}
+<h1>Case map</h1>
+<p class="note">How your cases connect — links suggested from citations
+and matching parties in your own judgments. Concept maps help learning,
+especially when you build them (Nesbit &amp; Adesope 2006).</p>
+{% if topics %}
+<table>
+  <thead><tr><th>Topic</th><th>Cases</th><th>Links</th><th></th></tr></thead>
+  <tbody>
+    {% for t in topics %}
+    <tr>
+      <td>{{ t.topic }}</td>
+      <td>{{ t.cases }}</td>
+      <td>{{ t.confirmed }} confirmed, {{ t.suggested }} suggested</td>
+      <td><a href="/map/topic/{{ t.topic | urlencode }}">View map</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No topics with cases yet — tag cases on the review screen.</p>
+{% endif %}
+{% endblock %}

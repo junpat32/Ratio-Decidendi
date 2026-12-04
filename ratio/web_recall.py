@@ -110,6 +110,18 @@ def recall_session(request: Request, user_id: int = Depends(require_user)):
         with conn.cursor() as cur:
             cards = _due_cards(cur, user_id)
             session_cards = build_session(cards)
+            # FEATURE_CALIBRATION: due blind-spot cards (Sure but wrong
+            # recently) sort first; nothing outside the due list moves
+            from ratio.features import calibration_enabled
+
+            if calibration_enabled() and session_cards:
+                from ratio.mastery import blind_spot_card_ids, order_due_cards
+
+                blind = blind_spot_card_ids(cur, user_id)
+                # keep the interleave, then lift blind spots to the front
+                first = [c for c in session_cards if c["card_id"] in set(blind)]
+                rest = [c for c in session_cards if c["card_id"] not in set(blind)]
+                session_cards = first + rest
     if not session_cards:
         return templates.TemplateResponse(request, "recall_done.html", {"total": 0})
     return RedirectResponse(f"/recall/card/{session_cards[0]['card_id']}", status_code=303)
@@ -426,9 +438,11 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                 for r in cur.fetchall()
             ]
     from ratio.metrics import calibration, grader_override_rate, sure_wrong_cards
-    from ratio.features import mixed_enabled, problems_enabled
+    from ratio.features import mixed_enabled, problems_enabled, calibration_enabled
     mixed_stats = None
     problem_stats = None
+    mastery_rows = calib_rows = blind_spots = None
+    calib_flags = {}
     with connect() as conn:
         with conn.cursor() as cur:
             override = grader_override_rate(cur, user_id)
@@ -440,11 +454,25 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
             if problems_enabled():
                 from ratio.metrics import problems_stats
                 problem_stats = problems_stats(cur, user_id)
+            if calibration_enabled():
+                from ratio.mastery import (
+                    blind_spot_card_ids,
+                    calibration_flags,
+                    calibration_rows,
+                    topic_mastery,
+                )
+
+                mastery_rows = topic_mastery(cur, user_id)
+                calib_rows = calibration_rows(cur, user_id)
+                calib_flags = calibration_flags(calib_rows)
+                blind_spots = blind_spot_card_ids(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_progress.html",
         {"by_day": by_day, "by_topic": by_topic, "grader": override,
          "calibration": calib, "sure_wrong": sure_wrong, "mixed": mixed_stats,
-         "problems": problem_stats},
+         "problems": problem_stats,
+         "mastery": mastery_rows, "calib_rows": calib_rows,
+         "calib_flags": calib_flags, "blind_spots": blind_spots},
     )
 
 

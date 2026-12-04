@@ -17,17 +17,15 @@
       <option value="{{ o }}">{{ o }}</option>
       {% endfor %}
     </select>
-    {% if confidence_enabled() %}
-    <label>How confident are you? <span class="note">(optional)</span>
-      <div class="conf-picker" role="radiogroup">
-        <label class="conf-opt"><input type="radio" name="confidence" value="guess"> Guess</label>
-        <label class="conf-opt"><input type="radio" name="confidence" value="unsure"> Unsure</label>
-        <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
-      </div>
-    </label>
-    <p class="note conf-nudge">Rating your confidence helps you spot weak areas.</p>
-    {% endif %}
+
     <button type="submit">Submit</button>
+    {% if calibration_enabled() %}
+    <span class="conf-taps">
+      <button type="submit" name="confidence" value="guess" class="outline conf-tap">Guess</button>
+      <button type="submit" name="confidence" value="unsure" class="outline conf-tap">Unsure</button>
+      <button type="submit" name="confidence" value="sure" class="conf-tap">Sure</button>
+    </span>
+    {% endif %}
   </form>
 </article>
 <script>

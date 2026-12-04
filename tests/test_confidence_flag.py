@@ -143,7 +143,11 @@ def test_lucky_guess_rule_does_not_apply_when_off(client_flag_off):
             os.environ["FEATURE_CONFIDENCE"] = features_orig
 
 
-def test_calibration_section_hidden_when_off(client_flag_off):
+def test_calibration_section_hidden_when_off(client_flag_off, monkeypatch):
+    # Phase E added a second calibration panel gated by
+    # FEATURE_CALIBRATION; with BOTH flags off nothing calibration-like
+    # renders (this test's original intent for FEATURE_CONFIDENCE).
+    monkeypatch.setenv("FEATURE_CALIBRATION", "off")
     _confirmed(client_flag_off)
     card = _card_id()
     # create attempts with confidence values directly (simulating data
@@ -154,8 +158,9 @@ def test_calibration_section_hidden_when_off(client_flag_off):
         )
     r = client_flag_off.get("/recall/progress")
     assert r.status_code == 200
-    assert b"Calibration" not in r.content       # section hidden
+    assert b"Calibration" not in r.content       # both sections hidden
     assert b"Actually right" not in r.content
+    assert b"Blind spots" not in r.content
 
 
 def test_null_confidence_excluded_from_calibration(client_flag_off):

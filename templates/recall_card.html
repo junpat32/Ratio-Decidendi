@@ -164,6 +164,11 @@
     <div class="card-actions">
       <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
       <button type="submit">Submit</button>
+      {% if mode == 'drill' and calibration_enabled() %}
+      <button type="submit" name="confidence" value="guess" class="outline conf-tap">Guess</button>
+      <button type="submit" name="confidence" value="unsure" class="outline conf-tap">Unsure</button>
+      <button type="submit" name="confidence" value="sure" class="conf-tap">Sure</button>
+      {% endif %}
     </div>
     <div id="hint-zone" class="note" style="margin-top:0.5rem;"></div>
   </form>

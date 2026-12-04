@@ -183,6 +183,7 @@
     .main-container { max-width: 72rem; }
 
         {% if confidence_enabled() %}
+    .conf-taps { display: inline-flex; gap: 0.4rem; margin-left: 0.5rem; }
     .conf-picker { display: flex; gap: 0.5rem; }
     .conf-opt { display: inline-flex; align-items: center; gap: 0.3rem;
                 border: 1px solid var(--ratio-line); border-radius: 999px;
@@ -221,6 +222,7 @@
         {% if slides_enabled() %}<a href="/slides">Slides</a>{% endif %}
         {% if mixed_enabled() %}<a href="/mixed">Which law?</a>{% endif %}
         {% if problems_enabled() %}<a href="/problems">Problems</a>{% endif %}
+        {% if case_map_enabled() %}<a href="/map">Map</a>{% endif %}
         <a href="/account">Account</a>
         <form method="post" action="/logout">
           <button class="linkish" type="submit">Log out</button>

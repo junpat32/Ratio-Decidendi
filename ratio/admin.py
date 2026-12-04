@@ -14,6 +14,8 @@ Commands:
         list feedback, newest first
     backfill-topic-cards
         create facts_to_topic cards for all confirmed briefs (FEATURE_MIXED)
+    backfill-case-links
+        scan confirmed briefs for case link suggestions (FEATURE_CASE_MAP)
 """
 
 import getpass
@@ -245,6 +247,34 @@ def backfill_topic_cards_command() -> int:
     return 0
 
 
+def backfill_case_links() -> int:
+    """Scan every confirmed brief for link suggestions (upsert; her
+    confirmed/rejected links are never touched)."""
+    from ratio.features import case_map_enabled
+    from ratio.web_case_map import scan_document_links
+
+    if not case_map_enabled():
+        print("FEATURE_CASE_MAP is off — no link suggestions created.")
+        return 0
+    stored = 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT b.document_id, d.user_id
+                FROM briefs b JOIN documents d ON d.id = b.document_id
+                WHERE b.status = 'confirmed' AND d.kind = 'judgment'
+                """
+            )
+            docs = cur.fetchall()
+        for document_id, user_id in docs:
+            with conn.cursor() as cur:
+                stored += scan_document_links(conn, document_id, user_id)
+            conn.commit()
+    print(f"Stored {stored} suggestion(s).")
+    return 0
+
+
 def list_feedback() -> int:
     with connect() as conn:
         with conn.cursor() as cur:
@@ -326,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
         return list_feedback()
     if command == "backfill-topic-cards":
         return backfill_topic_cards_command()
+    if command == "backfill-case-links":
+        return backfill_case_links()
     print(f"Unknown command: {command}")
     print(__doc__)
     return 2

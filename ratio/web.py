@@ -51,12 +51,14 @@ from ratio.web_account import router as account_router  # noqa: E402
 from ratio.web_slides import router as slides_router  # noqa: E402
 from ratio.web_mixed import router as mixed_router  # noqa: E402
 from ratio.web_problems import router as problems_router  # noqa: E402
+from ratio.web_case_map import router as case_map_router  # noqa: E402
 
 app.include_router(recall_router)
 app.include_router(account_router)
 app.include_router(slides_router)
 app.include_router(mixed_router)
 app.include_router(problems_router)
+app.include_router(case_map_router)
 
 # installable web app assets (manifest, icons, service worker)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -581,6 +583,21 @@ def confirm(document_id: int, user_id: int = Depends(require_write_user)):
                 from ratio.web_mixed import backfill_topic_cards
 
                 backfill_topic_cards(cur, user_id)
+            # FEATURE_CASE_MAP: suggest links for this confirmed brief
+            from ratio.features import case_map_enabled
+
+            if case_map_enabled():
+                from ratio.web_case_map import scan_document_links
+
+                try:
+                    suggestions = scan_document_links(conn, document_id, user_id)
+                    log_event(conn, user_id, "case_links_suggested", {
+                        "document_id": document_id, "suggestions": suggestions,
+                    })
+                except Exception:
+                    log_event(conn, user_id, "case_links_scan_failed", {
+                        "document_id": document_id,
+                    })
             # grounded key elements for AI grading (regenerates only when
             # the ratio text changed; failures just leave the old set)
             try:

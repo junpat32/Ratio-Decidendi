@@ -48,3 +48,14 @@ def problems_enabled() -> bool:
     """FEATURE_PROBLEMS: problem-question practice (checklists, AI issue
     spotting against her confirmed bank, feedback)."""
     return _is_on("FEATURE_PROBLEMS")
+
+
+def calibration_enabled() -> bool:
+    """FEATURE_CALIBRATION: E1-E3 — one-tap confidence buttons, mastery
+    (successive relearning), calibration table, blind spots."""
+    return _is_on("FEATURE_CALIBRATION")
+
+
+def case_map_enabled() -> bool:
+    """FEATURE_CASE_MAP: E4 — grounded case links and the topic map."""
+    return _is_on("FEATURE_CASE_MAP")
