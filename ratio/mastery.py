@@ -14,8 +14,11 @@ Local day = Asia/Kuala_Lumpur (Render runs in UTC).
 
 KL_TZ = "Asia/Kuala_Lumpur"
 
-# confidence TEXT values (Phase A) mapped to the E1 1-3 scale
+# The one confidence ordering mapping: TEXT value -> rank 1-3.
+# ALL ordering / comparison / display order goes through this; the raw
+# TEXT value is never sorted (alphabetical would be guess < sure < unsure).
 CONFIDENCE_LEVELS = {"guess": 1, "unsure": 2, "sure": 3}
+CONFIDENCE_ORDER = ("guess", "unsure", "sure")  # display order
 
 CALIBRATION_MIN_N = 5
 OVERCONFIDENT_SURE_ACCURACY = 0.70
@@ -25,9 +28,10 @@ BLIND_SPOT_WINDOW_DAYS = 14
 
 def mastered_cards_sql() -> str:
     """Cards with correct, unhinted attempts on >= 3 different Kuala
-    Lumpur days AND latest attempt (any outcome) correct. Mode not
-    pretest/drill. The day count looks at clean attempts only; the
-    'latest' check looks at the most recent attempt of any kind."""
+    Lumpur days AND latest attempt (any outcome) correct AND unhinted.
+    Mode not pretest/drill. The day count looks at clean attempts only;
+    the 'latest' check looks at the most recent attempt of any kind
+    (correct and unhinted — a hinted latest attempt doesn't count)."""
     return f"""
         SELECT m.card_id
         FROM (
@@ -40,13 +44,14 @@ def mastered_cards_sql() -> str:
             GROUP BY a.card_id
         ) m
         JOIN LATERAL (
-            SELECT a.correct AS latest_correct
+            SELECT a.correct AS latest_correct, a.hints_used AS latest_hints
             FROM attempts a
             WHERE a.user_id = %(uid)s AND a.card_id = m.card_id
               AND a.mode NOT IN ('pretest', 'drill')
             ORDER BY a.at DESC LIMIT 1
         ) latest ON TRUE
-        WHERE m.distinct_days >= 3 AND latest.latest_correct
+        WHERE m.distinct_days >= 3
+          AND latest.latest_correct AND latest.latest_hints = 0
     """
 
 
@@ -92,12 +97,16 @@ def calibration_rows(cur, user_id: int) -> list[dict]:
           AND a.confidence IS NOT NULL
           AND a.hints_used = 0
           AND a.mode NOT IN ('pretest', 'drill')
-        GROUP BY a.confidence ORDER BY a.confidence
+        GROUP BY a.confidence
         """,
         {"uid": user_id},
     )
+    # display order is always Guess, Unsure, Sure — via the mapping,
+    # never the raw TEXT (alphabetical would be guess < sure < unsure)
+    order = {name: i for i, name in enumerate(CONFIDENCE_ORDER)}
+    results = sorted(cur.fetchall(), key=lambda r: order.get(r[0], 99))
     rows = []
-    for conf, n, correct in cur.fetchall():
+    for conf, n, correct in results:
         rows.append({
             "confidence": conf,
             "n": n,
