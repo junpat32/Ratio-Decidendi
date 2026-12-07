@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Topic map — Ratio{% endblock %}
+{% block content %}
+<h1>{{ topic }}</h1>
+<p class="note">Cases left to right by decision date. Solid arrows =
+confirmed links, dashed = suggested.</p>
+<div style="overflow-x:auto;">
+<svg width="{{ width }}" height="{{ height }}" viewBox="0 0 {{ width }} {{ height }}"
+     xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Case map for {{ topic }}">
+  {% for c in cases %}
+  <g>
+    <rect x="{{ c.x }}" y="{{ c.y }}" width="150" height="60" rx="8"
+          fill="#f2f6fa" stroke="#1a3a5c"/>
+    <text x="{{ c.x + 75 }}" y="{{ c.y + 25 }}" text-anchor="middle"
+          font-size="12" font-weight="600" fill="#1a3a5c">{{ c.label }}</text>
+    <text x="{{ c.x + 75 }}" y="{{ c.y + 45 }}" text-anchor="middle"
+          font-size="10" fill="#5b6570">{{ c.date }}</text>
+  </g>
+  {% endfor %}
+  {% for l in links %}
+  <line x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}"
+        stroke="{% if l.confirmed %}#2e7d32{% else %}#b58a00{% endif %}"
+        stroke-width="2" marker-end="url(#arrow)"
+        {% if l.dashed %}stroke-dasharray="6,4"{% endif %}/>
+  {% endfor %}
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1a3a5c"/>
+    </marker>
+  </defs>
+</svg>
+</div>
+{% if not links %}<p class="note">No links in this topic yet — confirm
+suggestions on the case pages.</p>{% endif %}
+{% endblock %}

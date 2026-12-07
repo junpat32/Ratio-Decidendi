@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}New problem — Ratio{% endblock %}
+{% block content %}
+<h1>New problem</h1>
+{% if error %}<article style="border-color: var(--ratio-red);"><p>{{ error }}</p></article>{% endif %}
+<form method="post" action="/problems/new">
+  <label>Question text
+    <textarea name="text" rows="6" required
+              placeholder="Paste the tutorial question here…"></textarea>
+  </label>
+  <label>Subject <input name="subject" placeholder="e.g. Criminal Law"></label>
+  <label>Time limit (minutes, optional — a reminder only)
+    <input type="number" name="time_limit_minutes" min="0" max="180" value="0"></label>
+  <button type="submit">Create &amp; build checklist</button>
+</form>
+<p class="note">Ratio will propose issues linked only to your confirmed
+cases and slide rules. You can edit them — your checklist is the authority.</p>
+{% endblock %}

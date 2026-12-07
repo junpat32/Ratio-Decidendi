@@ -12,6 +12,10 @@ Commands:
         and cards into the shared demo account, creating it if needed.
     feedback
         list feedback, newest first
+    backfill-topic-cards
+        create facts_to_topic cards for all confirmed briefs (FEATURE_MIXED)
+    backfill-case-links
+        scan confirmed briefs for case link suggestions (FEATURE_CASE_MAP)
 """
 
 import getpass
@@ -87,12 +91,18 @@ def seed_demo(from_email: str, doc_ids: list[int]) -> int:
             docs = []
             for doc_id in doc_ids:
                 cur.execute(
-                    "SELECT id, source_type FROM documents WHERE id = %s AND user_id = %s",
+                    "SELECT id, source_type, kind FROM documents WHERE id = %s AND user_id = %s",
                     (doc_id, owner_id),
                 )
                 row = cur.fetchone()
                 if row is None:
                     print(f"Document {doc_id}: not found for {from_email}.")
+                    return 1
+                if row[2] == "slides":
+                    print(
+                        f"Document {doc_id} is a lecture deck. Slide decks are "
+                        "private to their owner and are never seeded into demo."
+                    )
                     return 1
                 if row[1] != "public":
                     print(
@@ -216,6 +226,55 @@ def seed_demo(from_email: str, doc_ids: list[int]) -> int:
     return 0
 
 
+def backfill_topic_cards_command() -> int:
+    """Create facts_to_topic cards for every confirmed brief with a topic
+    (upsert; requires FEATURE_MIXED logic but safe to run anytime)."""
+    from ratio.features import mixed_enabled
+    from ratio.web_mixed import backfill_topic_cards
+
+    if not mixed_enabled():
+        print("FEATURE_MIXED is off — no topic cards created.")
+        return 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM users")
+            users = [r[0] for r in cur.fetchall()]
+            total = 0
+            for user_id in users:
+                total += backfill_topic_cards(cur, user_id)
+        conn.commit()
+    print(f"Backfilled {total} facts_to_topic card(s).")
+    return 0
+
+
+def backfill_case_links() -> int:
+    """Scan every confirmed brief for link suggestions (upsert; her
+    confirmed/rejected links are never touched)."""
+    from ratio.features import case_map_enabled
+    from ratio.web_case_map import scan_document_links
+
+    if not case_map_enabled():
+        print("FEATURE_CASE_MAP is off — no link suggestions created.")
+        return 0
+    stored = 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT b.document_id, d.user_id
+                FROM briefs b JOIN documents d ON d.id = b.document_id
+                WHERE b.status = 'confirmed' AND d.kind = 'judgment'
+                """
+            )
+            docs = cur.fetchall()
+        for document_id, user_id in docs:
+            with conn.cursor() as cur:
+                stored += scan_document_links(conn, document_id, user_id)
+            conn.commit()
+    print(f"Stored {stored} suggestion(s).")
+    return 0
+
+
 def list_feedback() -> int:
     with connect() as conn:
         with conn.cursor() as cur:
@@ -295,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
         return seed_demo(from_email, docs)
     if command == "feedback":
         return list_feedback()
+    if command == "backfill-topic-cards":
+        return backfill_topic_cards_command()
+    if command == "backfill-case-links":
+        return backfill_case_links()
     print(f"Unknown command: {command}")
     print(__doc__)
     return 2

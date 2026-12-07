@@ -95,6 +95,16 @@ def create_cards_for_brief(conn, document_id: int, brief_id: int) -> int:
         case_name = fields.get("case_name")
         if case_name and case_name[1].strip():
             wanted.append(("case_to_principle", case_name[0]))
+        # FEATURE_MIXED: facts -> topic card (only documents with a topic)
+        from ratio.features import mixed_enabled
+
+        if mixed_enabled():
+            cur.execute(
+                "SELECT topic FROM documents WHERE id = %s", (document_id,)
+            )
+            doc_topic = (cur.fetchone() or ("",))[0]
+            if doc_topic.strip() and facts and facts[1].strip():
+                wanted.append(("facts_to_topic", facts[0]))
 
         wanted_keys = {(card_type, cue_field_id) for card_type, cue_field_id in wanted}
 
@@ -263,16 +273,33 @@ def hints_reached(seq: list[str], hints_used: int) -> str | None:
 
 # --- scheduling (Leitner) -----------------------------------------------------------
 
+CONFIDENCE_LEVELS = ("guess", "unsure", "sure")
 
-def next_box(box: int, correct: bool, hints_used: int, hint_seq: list[str] | None = None) -> int:
+
+def next_box(
+    box: int,
+    correct: bool,
+    hints_used: int,
+    hint_seq: list[str] | None = None,
+    confidence: str | None = None,
+) -> int:
     """Correct, no hints -> box +1. Correct after initials or my hook ->
     same box. After facts, reveal, or a wrong answer -> box 1.
+
+    Confidence tweak: correct but "guess" keeps the box (no promotion for
+    lucky guesses). "sure" + wrong already goes to box 1 (all wrongs do).
 
     hint_seq (the card's ladder) maps hints_used to a semantic level;
     when absent, the legacy positional rule applies (1 = soft, 2+ = hard).
     """
     if not correct:
         return 1
+    # lucky guess: she says she was guessing — keep the box
+    # (only when the confidence feature is on)
+    from ratio.features import confidence_enabled
+
+    if confidence_enabled() and confidence == "guess":
+        return box
     if hint_seq is None:
         if hints_used >= 2:
             return 1
@@ -285,6 +312,11 @@ def next_box(box: int, correct: bool, hints_used: int, hint_seq: list[str] | Non
     if level in SOFT_HINTS:
         return box
     return 1
+
+
+def is_overconfident(correct: bool, confidence: str | None) -> bool:
+    """Wrong while 'Sure' — the calibration signal."""
+    return (not correct) and confidence == "sure"
 
 
 def gap_days(box: int, exam_date: date | None, today: date | None = None) -> int:

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Slides review — Ratio{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p class="progress-line">
+  {{ items | length }} items · {{ slides | length }} slides
+  {% if subject %} · {{ subject }}{% endif %}{% if topic %} · {{ topic }}{% endif %}
+  {% if lecture_date %} · lecture {{ lecture_date }}{% endif %}
+  {% if status == 'confirmed' %} · <span class="pill pill-green">Confirmed</span>{% endif %}
+</p>
+
+{% if pre_lecture and request.session.get('role') != 'demo' %}
+<article>
+  <h2>Before the lecture</h2>
+  <p>The lecture is on {{ lecture_date }}. Try up to 8 questions from this
+  deck first — guesses are fine, they don't affect your schedule.</p>
+  {% if status != 'confirmed' %}
+  <p class="note">From your slides, not yet reviewed.</p>
+  {% endif %}
+  <a href="/slides/deck/{{ document_id }}/pretest" role="button">Start pre-lecture questions</a>
+</article>
+{% endif %}
+
+{% if status == 'processing' %}
+<article><p>Still extracting — this page checks every 3 seconds.</p></article>
+<div id="status" hx-get="/slides/status/{{ document_id }}" hx-trigger="every 3s" hx-swap="none"></div>
+<script>
+  document.body.addEventListener('slides-ready', () => window.location.reload());
+</script>
+{% elif status == 'failed' %}
+<article style="border-color: var(--ratio-red);">
+  <p>Extraction failed.</p>
+  <form method="post" action="/slides/retry/{{ document_id }}"><button>Retry</button></form>
+</article>
+{% else %}
+<div class="review-grid">
+  <section class="pane pane-brief" id="fields">
+    <h2>Items</h2>
+    {% for item in items %}
+    <div class="field-card" id="item-{{ item.id }}">
+      <div class="field-head">
+        <span class="pill pill-green">Verified</span>
+        <strong>{{ item.name or (item.item_type | title) }}</strong>
+        <span class="note">· {{ item.item_type }}</span>
+        <button type="button" class="para-chip"
+                onclick="scrollToSlide({{ item.slide_no }})">Slide {{ item.slide_no }}</button>
+      </div>
+      <p class="field-value judgment-text">{{ item.body or item.quote }}</p>
+      {% if request.session.get('role') != 'demo' %}
+      <div class="card-actions">
+        <button type="button" class="outline" data-edit-item="{{ item.id }}">Edit</button>
+        <button type="button" class="outline" data-looks-right="{{ item.id }}">Looks right</button>
+      </div>
+      <form id="edit-item-{{ item.id }}" hidden hx-post="/slides/review/{{ document_id }}/edit"
+            hx-target="#item-{{ item.id }}" hx-swap="outerHTML">
+        <input type="hidden" name="item_id" value="{{ item.id }}">
+        <textarea name="body" rows="3">{{ item.body }}</textarea>
+        <button type="submit" class="outline">Save</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% if request.session.get('role') != 'demo' and status == 'draft' %}
+    <form method="post" action="/slides/review/{{ document_id }}/confirm">
+      <button type="submit">Confirm deck</button>
+    </form>
+    <p class="note">Confirming creates study cards (rules and definitions are
+    AI-graded against the slide's own wording).</p>
+    {% endif %}
+  </section>
+
+  <section class="pane pane-judgment" id="paragraphs">
+    <h2>Slides</h2>
+    {% for s in slides %}
+    <div class="para-anchor" id="slide-{{ s.no }}">
+      <strong>[{{ s.label }}]</strong>
+      <p class="para-text">{{ s.text }}</p>
+    </div>
+    {% endfor %}
+  </section>
+</div>
+
+<script>
+  function scrollToSlide(no) {
+    if (document.getElementById('tab-brief') && getComputedStyle(document.getElementById('tab-brief')).display !== 'none') {
+      // mobile tabs not present on this template: same layout as review
+    }
+    const el = document.getElementById('slide-' + no);
+    if (el) { el.scrollIntoView({behavior: 'smooth', block: 'start'}); el.classList.add('flash'); }
+  }
+  document.addEventListener('click', e => {
+    const edit = e.target.closest('[data-edit-item]');
+    if (edit) {
+      const id = edit.getAttribute('data-edit-item');
+      const form = document.getElementById('edit-item-' + id);
+      if (form) { form.hidden = false; form.querySelector('textarea').focus(); edit.closest('.card-actions').style.display = 'none'; }
+    }
+    const right = e.target.closest('[data-looks-right]');
+    if (right) {
+      const id = right.getAttribute('data-looks-right');
+      fetch('/slides/review/{{ document_id }}/looks-right', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'item_id=' + id,
+      });
+      const note = document.createElement('span');
+      note.className = 'resolved-note';
+      note.textContent = '✓ Noted';
+      right.replaceWith(note);
+    }
+  });
+</script>
+{% endif %}
+{% endblock %}

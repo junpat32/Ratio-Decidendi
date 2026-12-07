@@ -8,3 +8,4 @@ outputs/
 .env.backup
 docker-compose.yml
 Ratio.docx
+.worktrees/

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Which law applies? — Ratio{% endblock %}
+{% block content %}
+<h1>Which law applies?</h1>
+{% if not available %}
+<article>
+  <h2>Needs more topics</h2>
+  <p>Mixed practice needs at least {{ min_topics }} distinct topics across
+  your cases — you have {{ topic_count }}. Tag cases with topics on the
+  review screen (short name, subject, topic).</p>
+  <a href="/cases" role="button" class="outline">My cases</a>
+</article>
+{% elif due == 0 %}
+<article>
+  <h2>No mixed cards due</h2>
+  <p>Facts-to-topic cards become due on their schedule.</p>
+</article>
+{% else %}
+<article>
+  <h2>{{ due }} card{{ 's' if due != 1 }} due</h2>
+  <p>Read the facts, pick which area of law they fall under.</p>
+  <a href="/mixed/session" role="button">Start mixed session</a>
+</article>
+{% endif %}
+{% endblock %}

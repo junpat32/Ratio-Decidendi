@@ -17,7 +17,7 @@
   <label>New password (at least 10 characters)
     <input type="password" name="new_password" required minlength="10">
   </label>
-  {% if error %}<p style="color:#c62828;">{{ error }}</p>{% endif %}
+  {% if error %}<p style="color: var(--ratio-red);">{{ error }}</p>{% endif %}
   <button type="submit">Change password</button>
 </form>
 {% else %}

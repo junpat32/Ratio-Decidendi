@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Answer — Ratio{% endblock %}
+{% block content %}
+<h1>Answer the problem</h1>
+<article><p class="judgment-text">{{ problem.text }}</p></article>
+{% if problem.time_limit %}
+<p id="timer" class="note">Time limit: {{ problem.time_limit }} minutes —
+a reminder only, never a block. <span id="countdown" class="elapsed"></span></p>
+{% endif %}
+<form method="post" action="/problems/{{ problem.id }}/submit">
+  <label>Your answer ({{ issue_count }} issue{{ 's' if issue_count != 1 }} on your checklist)
+    <textarea name="answer_text" rows="14" required></textarea>
+  </label>
+  <button type="submit">Submit for feedback</button>
+</form>
+{% if problem.time_limit %}
+<script>
+  const limit = {{ problem.time_limit }} * 60;
+  const start = Date.now();
+  setInterval(() => {
+    const left = Math.max(0, limit - Math.floor((Date.now() - start) / 1000));
+    const m = Math.floor(left / 60), s = left % 60;
+    document.getElementById('countdown').textContent = m + ':' + String(s).padStart(2, '0');
+  }, 1000);
+</script>
+{% endif %}
+{% endblock %}

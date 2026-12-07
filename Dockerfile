@@ -27,5 +27,6 @@ USER ratio
 ENV PORT=8000
 EXPOSE 8000
 
-# migrations, then serve behind Render's proxy
-CMD ["sh", "-c", "uv run python -m ratio.admin migrate && uv run python -m uvicorn ratio.web:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+# migrations, then serve behind Render's proxy.
+# --no-sync: everything is installed at build time; no runtime installs.
+CMD ["sh", "-c", "uv run --no-sync python -m ratio.admin migrate && uv run --no-sync python -m uvicorn ratio.web:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]

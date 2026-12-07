@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Result — Ratio{% endblock %}
+{% block content %}
+<h1>{{ 'Correct' if correct else 'Not quite' }}</h1>
+<article>
+  {% if correct %}<span class="pill pill-green">Correct</span>
+  {% else %}<span class="pill pill-amber">Check</span>{% endif %}
+  <p>You chose: <em>{{ typed }}</em></p>
+  <p>Topic: <strong>{{ card.topic }}</strong>{% if card.subject %} · {{ card.subject }}{% endif %}</p>
+  <p class="note">Case: {{ card.short_name or '—' }}</p>
+</article>
+
+{% if chained %}
+<p class="note">Next: name the case these facts come from.</p>
+<a href="/recall/card/{{ chain_card }}" role="button">Continue</a>
+{% elif next_card %}
+<a href="/mixed/card/{{ next_card }}" role="button">Next card ({{ total }} left)</a>
+{% else %}
+<article><p>Mixed session done.</p></article>
+<a href="/mixed" role="button" class="outline">Back</a>
+{% endif %}
+{% endblock %}

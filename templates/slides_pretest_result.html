@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Pre-lecture — Ratio{% endblock %}
+{% block content %}
+<h1>Pre-lecture</h1>
+<article>
+  <p>You wrote: <em>{{ typed }}</em></p>
+  <p>From the deck: <strong class="judgment-text">{{ answer }}</strong></p>
+</article>
+<p class="note"><a href="/slides/review/{{ document_id }}">Back to the questions</a></p>
+{% endblock %}

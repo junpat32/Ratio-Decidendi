@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Pre-lecture — Ratio{% endblock %}
+{% block content %}
+<h1>Before the lecture <span class="pill pill-amber">{{ lecture_date }}</span></h1>
+<p class="note">From your slides, not yet reviewed. Guess freely — these don't
+count toward anything. You'll see the answer after each guess.</p>
+<ol>
+  {% for q in questions %}
+  <li id="q-{{ q.id }}" style="margin-bottom:1rem;">
+    <strong>{{ q.question }}</strong>
+    <form hx-post="/slides/deck/{{ document_id }}/pretest/answer"
+          hx-target="#q-{{ q.id }}" hx-swap="outerHTML">
+      <input type="hidden" name="question_id" value="{{ q.id }}">
+      <textarea name="typed_answer" rows="2" placeholder="Your guess"></textarea>
+      <button class="outline" type="submit">Show answer</button>
+    </form>
+  </li>
+  {% endfor %}
+</ol>
+<p class="note"><a href="/slides/review/{{ document_id }}">Back to the deck</a></p>
+{% endblock %}

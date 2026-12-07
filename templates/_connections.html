@@ -1,0 +1,87 @@
+{% if links %}
+<h2>Connections</h2>
+<p class="note">Concept maps help learning, especially when you build them
+(Nesbit &amp; Adesope 2006).</p>
+{% for l in links %}
+<div class="field-card">
+  <div class="field-head">
+    {% if l.status == 'confirmed' %}<span class="pill pill-green">{{ l.relation }}</span>
+    {% else %}<span class="pill pill-amber">{{ l.relation }} (suggested)</span>{% endif %}
+    <strong>{{ l.from_short }}</strong> → <strong>{{ l.to_short }}</strong>
+  </div>
+  {% if l.para_no is not none %}
+  <p class="note">Found in [{{ l.para_no }}]
+    {% if document_id == l.from_id %}
+    <a class="para-chip" href="/review/{{ l.from_id }}"
+       onclick="scrollToPara({{ l.para_no }}, ''); return false;">¶ {{ l.para_no }}</a>
+    {% else %}
+    <a class="para-chip" href="/review/{{ l.from_id }}">¶ {{ l.para_no }}</a>
+    {% endif %}
+  </p>
+  {% if l.quote %}<p class="judgment-text note">“{{ l.quote }}”</p>{% endif %}
+  {% endif %}
+  {% if l.note %}<p class="note">{{ l.note }}</p>{% endif %}
+  {% if not demo %}
+  {% if l.status != 'confirmed' %}
+  <form method="post" action="/map/link/{{ l.id }}/confirm" class="card-actions" style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+    <select name="relation">
+      {% for r in relations %}<option value="{{ r }}" {% if r == l.relation %}selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select>
+    <input name="note" value="{{ l.note }}" placeholder="note (optional)" style="max-width:12rem;">
+    <button class="outline" type="submit">Confirm</button>
+  </form>
+  {% else %}
+  <form method="post" action="/map/link/{{ l.id }}/confirm" class="card-actions" style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+    <select name="relation">
+      {% for r in relations %}<option value="{{ r }}" {% if r == l.relation %}selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select>
+    <input name="note" value="{{ l.note }}" placeholder="note (optional)" style="max-width:12rem;">
+    <button class="outline" type="submit">Change</button>
+  </form>
+  {% endif %}
+  {% if l.status != 'rejected' %}
+  <form method="post" action="/map/link/{{ l.id }}/reject">
+    <button class="outline" type="submit">Reject</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+{% endfor %}
+{% if not demo %}
+<details>
+  <summary class="note">Add a link by hand</summary>
+  <form method="post" action="/map/link/add">
+    <input type="hidden" name="from_document_id" value="{{ document_id }}">
+    <label>To case (document id from your bank) <input type="number" name="to_document_id" required></label>
+    <label>Relation
+      <select name="relation">
+        {% for r in relations %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Paragraph number (optional, must exist) <input type="number" name="evidence_para_no" min="0" value="0"></label>
+    <label>Note (optional) <input name="note"></label>
+    <button class="outline" type="submit">Add link</button>
+  </form>
+</details>
+{% endif %}
+{% else %}
+<h2>Connections</h2>
+<p class="note">No links found for this case yet.</p>
+{% if not demo %}
+<details>
+  <summary class="note">Add a link by hand</summary>
+  <form method="post" action="/map/link/add">
+    <input type="hidden" name="from_document_id" value="{{ document_id }}">
+    <label>To case (document id from your bank) <input type="number" name="to_document_id" required></label>
+    <label>Relation
+      <select name="relation">
+        {% for r in relations %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Paragraph number (optional, must exist) <input type="number" name="evidence_para_no" min="0" value="0"></label>
+    <label>Note (optional) <input name="note"></label>
+    <button class="outline" type="submit">Add link</button>
+  </form>
+</details>
+{% endif %}
+{% endif %}

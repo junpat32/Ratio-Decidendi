@@ -12,7 +12,11 @@ from fastapi.templating import Jinja2Templates
 
 from ratio.auth import require_user, require_write_user
 from ratio.db import connect, log_event
+from ratio.template_env import shared_templates
+templates = shared_templates()
+from ratio.features import confidence_enabled
 from ratio.grader import DEMO_DAILY_CAP, demo_calls_today
+from ratio.recall import CONFIDENCE_LEVELS
 from ratio.recall import (
     HINT_FACTS,
     HINT_HOOK,
@@ -26,7 +30,17 @@ from ratio.recall import (
     next_due,
 )
 
-templates = Jinja2Templates(directory="templates")
+from ratio.features import mixed_enabled, slides_enabled  # noqa: E402
+templates.env.globals["slides_enabled"] = slides_enabled
+templates.env.globals["mixed_enabled"] = mixed_enabled
+
+
+
+def _maybe_confidence(confidence: str | None) -> str | None:
+    """Confidence only counts when the feature is on."""
+    if not confidence_enabled():
+        return None
+    return confidence if confidence in CONFIDENCE_LEVELS else None
 
 router = APIRouter(prefix="/recall")
 
@@ -37,20 +51,23 @@ def _due_cards(cur, user_id: int) -> list[dict]:
         """
         SELECT ca.id, ca.document_id, ca.type,
                d.short_name, d.topic, d.subject,
-               bf.value AS cue_value, bf.para_no, bf.para_label,
-               cn.value AS case_name, fx.value AS facts_value
+               COALESCE(bf.value, si.name) AS cue_value, bf.para_no, bf.para_label,
+               cn.value AS case_name, fx.value AS facts_value,
+               si.body AS answer_value, d.kind AS doc_kind
         FROM cards ca
         JOIN documents d ON d.id = ca.document_id
-        JOIN brief_fields bf ON bf.id = ca.cue_field_id
-        JOIN briefs b ON b.id = bf.brief_id
+        LEFT JOIN brief_fields bf ON bf.id = ca.cue_field_id
+        LEFT JOIN slide_items si ON si.id = ca.slide_item_id
+        LEFT JOIN briefs b ON b.id = bf.brief_id
         LEFT JOIN brief_fields cn ON cn.brief_id = bf.brief_id AND cn.name = 'case_name'
         LEFT JOIN brief_fields fx ON fx.brief_id = bf.brief_id AND fx.name = 'facts'
         LEFT JOIN card_state cs ON cs.card_id = ca.id AND cs.user_id = %(uid)s
         WHERE d.user_id = %(uid)s
           AND ca.active
-          AND b.status = 'confirmed'
+          AND (bf.value IS NOT NULL OR si.name IS NOT NULL)
+          AND (d.kind = 'slides' OR b.status = 'confirmed')
           AND (cs.due_on IS NULL OR cs.due_on <= CURRENT_DATE)
-          AND bf.value <> ''
+          AND (bf.value IS NULL OR bf.value <> '')
         ORDER BY cs.due_on NULLS FIRST, ca.id
         """,
         {"uid": user_id},
@@ -58,6 +75,7 @@ def _due_cards(cur, user_id: int) -> list[dict]:
     keys = [
         "card_id", "document_id", "type", "short_name", "topic", "subject",
         "cue_value", "para_no", "para_label", "case_name", "facts_value",
+        "answer_value", "doc_kind",
     ]
     return [dict(zip(keys, r)) for r in cur.fetchall()]
 
@@ -92,6 +110,18 @@ def recall_session(request: Request, user_id: int = Depends(require_user)):
         with conn.cursor() as cur:
             cards = _due_cards(cur, user_id)
             session_cards = build_session(cards)
+            # FEATURE_CALIBRATION: due blind-spot cards (Sure but wrong
+            # recently) sort first; nothing outside the due list moves
+            from ratio.features import calibration_enabled
+
+            if calibration_enabled() and session_cards:
+                from ratio.mastery import blind_spot_card_ids, order_due_cards
+
+                blind = blind_spot_card_ids(cur, user_id)
+                # keep the interleave, then lift blind spots to the front
+                first = [c for c in session_cards if c["card_id"] in set(blind)]
+                rest = [c for c in session_cards if c["card_id"] not in set(blind)]
+                session_cards = first + rest
     if not session_cards:
         return templates.TemplateResponse(request, "recall_done.html", {"total": 0})
     return RedirectResponse(f"/recall/card/{session_cards[0]['card_id']}", status_code=303)
@@ -102,10 +132,12 @@ def _load_card(cur, card_id: int, user_id: int) -> dict | None:
         """
         SELECT ca.id, ca.document_id, ca.type,
                d.short_name, d.topic, d.subject,
-               bf.value AS cue_value, bf.para_no, bf.para_label, d.my_hook
+               COALESCE(bf.value, si.name) AS cue_value, bf.para_no, bf.para_label, d.my_hook,
+               si.body AS answer_value, d.kind AS doc_kind
         FROM cards ca
         JOIN documents d ON d.id = ca.document_id
-        JOIN brief_fields bf ON bf.id = ca.cue_field_id
+        LEFT JOIN brief_fields bf ON bf.id = ca.cue_field_id
+        LEFT JOIN slide_items si ON si.id = ca.slide_item_id
         WHERE ca.id = %s AND ca.active AND d.user_id = %s
         """,
         (card_id, user_id),
@@ -115,7 +147,7 @@ def _load_card(cur, card_id: int, user_id: int) -> dict | None:
         return None
     keys = [
         "card_id", "document_id", "type", "short_name", "topic", "subject",
-        "cue_value", "para_no", "para_label", "my_hook",
+        "cue_value", "para_no", "para_label", "my_hook", "answer_value", "doc_kind",
     ]
     return dict(zip(keys, row))
 
@@ -182,7 +214,7 @@ def recall_hint(card_id: int, level: int = Form(...), user_id: int = Depends(req
 def _record_attempt_and_schedule(
     cur, user_id: int, card_id: int, typed: str, correct: bool, hints_used: int,
     latency_ms: int, mode: str = "review", ai_decision: bool | None = None,
-    overridden: bool = False,
+    overridden: bool = False, confidence: str | None = None,
 ) -> list[int]:
     """Insert the attempt, update Leitner state, return remaining session ids.
 
@@ -208,16 +240,20 @@ def _record_attempt_and_schedule(
     )
     first_attempt = cur.fetchone()[0] == 0
 
+    from ratio.recall import is_overconfident
+
+    overconfident = is_overconfident(correct, confidence)
     cur.execute(
         """
         INSERT INTO attempts (card_id, user_id, typed_answer, correct, hints_used,
                               latency_ms, first_attempt, mode,
-                              ai_decision, final_decision, overridden)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                              ai_decision, final_decision, overridden,
+                              confidence, overconfident)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (card_id, user_id, typed, correct, hints_used, latency_ms,
          first_attempt and mode != "drill", mode,
-         ai_decision, correct, overridden),
+         ai_decision, correct, overridden, confidence, overconfident),
     )
     log_event(cur, user_id, "attempt", {
         "card_id": card_id, "document_id": doc_id, "correct": correct,
@@ -237,7 +273,7 @@ def _record_attempt_and_schedule(
     state = cur.fetchone()
     box = state[0] if state else 1
     hint_seq = hint_sequence(card_type, my_hook or "")
-    new_box = next_box(box, correct, hints_used, hint_seq)
+    new_box = next_box(box, correct, hints_used, hint_seq, confidence)
     cur.execute(
         "SELECT exam_date FROM subject_settings WHERE user_id = %s AND subject = %s",
         (user_id, subject or ""),
@@ -269,6 +305,7 @@ def recall_submit(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -311,7 +348,8 @@ def recall_submit(
             else:
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, typed_answer, correct, hints_used,
-                    latency_ms, mode="review" if mode != "drill" else "drill"
+                    latency_ms, mode="review" if mode != "drill" else "drill",
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return templates.TemplateResponse(
@@ -338,6 +376,7 @@ def recall_self_grade(
     got_it: str = Form(...),
     hints_used: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     demo = request.session.get("role") == "demo"
@@ -350,7 +389,8 @@ def recall_self_grade(
             else:
                 remaining = _record_attempt_and_schedule(
                     cur, user_id, card_id, "", got_it == "true", hints_used, 0,
-                    mode="review" if mode != "drill" else "drill"
+                    mode="review" if mode != "drill" else "drill",
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return RedirectResponse(
@@ -397,13 +437,42 @@ def recall_progress(request: Request, user_id: int = Depends(require_user)):
                  "rate": (r[3] / r[2]) if r[2] else 0.0}
                 for r in cur.fetchall()
             ]
-    from ratio.metrics import grader_override_rate
+    from ratio.metrics import calibration, grader_override_rate, sure_wrong_cards
+    from ratio.features import mixed_enabled, problems_enabled, calibration_enabled
+    mixed_stats = None
+    problem_stats = None
+    mastery_rows = calib_rows = blind_spots = None
+    calib_flags = {}
     with connect() as conn:
         with conn.cursor() as cur:
             override = grader_override_rate(cur, user_id)
+            calib = calibration(cur, user_id)
+            sure_wrong = sure_wrong_cards(cur, user_id)
+            if mixed_enabled():
+                from ratio.metrics import mixed_topic_accuracy
+                mixed_stats = mixed_topic_accuracy(cur, user_id)
+            if problems_enabled():
+                from ratio.metrics import problems_stats
+                problem_stats = problems_stats(cur, user_id)
+            if calibration_enabled():
+                from ratio.mastery import (
+                    blind_spot_card_ids,
+                    calibration_flags,
+                    calibration_rows,
+                    topic_mastery,
+                )
+
+                mastery_rows = topic_mastery(cur, user_id)
+                calib_rows = calibration_rows(cur, user_id)
+                calib_flags = calibration_flags(calib_rows)
+                blind_spots = blind_spot_card_ids(cur, user_id)
     return templates.TemplateResponse(
         request, "recall_progress.html",
-        {"by_day": by_day, "by_topic": by_topic, "grader": override},
+        {"by_day": by_day, "by_topic": by_topic, "grader": override,
+         "calibration": calib, "sure_wrong": sure_wrong, "mixed": mixed_stats,
+         "problems": problem_stats,
+         "mastery": mastery_rows, "calib_rows": calib_rows,
+         "calib_flags": calib_flags, "blind_spots": blind_spots},
     )
 
 
@@ -583,6 +652,7 @@ def recall_ai_grade(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     """AI grading of a case_to_principle answer against the ratio elements.
@@ -654,7 +724,7 @@ def recall_ai_grade(
                 "elements": elements, "grades": grades,
                 "score": total, "count": count,
                 "hints_used": hints_used, "latency_ms": latency_ms,
-                "mode": mode, "fallback_reason": None,
+                "mode": mode, "fallback_reason": None, "confidence": confidence,
             },
         )
 
@@ -675,6 +745,7 @@ def recall_ai_grade(
             "score": 0, "count": 0,
             "hints_used": hints_used, "latency_ms": latency_ms,
             "mode": mode, "fallback_reason": fallback_reason,
+            "confidence": confidence,
             "self_grade_remaining": remaining,
         },
     )
@@ -690,6 +761,7 @@ def recall_final_decision(
     hints_used: int = Form(0),
     latency_ms: int = Form(0),
     mode: str = Form("review"),
+    confidence: str = Form(""),
     user_id: int = Depends(require_user),
 ):
     """Scheduling uses her final decision; overrides are logged."""
@@ -710,8 +782,127 @@ def recall_final_decision(
                     hints_used, latency_ms,
                     mode="review" if mode != "drill" else "drill",
                     ai_decision=ai_dec, overridden=overridden,
+                    confidence=_maybe_confidence(confidence),
                 )
         conn.commit()
     return RedirectResponse(
         f"/recall/card/{remaining[0]}" if remaining else "/recall", status_code=303
+    )
+
+
+@router.post("/card/{card_id}/ai-grade-slide")
+def recall_ai_grade_slide(
+    request: Request,
+    card_id: int,
+    typed_answer: str = Form(...),
+    hints_used: int = Form(0),
+    latency_ms: int = Form(0),
+    mode: str = Form("review"),
+    confidence: str = Form(""),
+    user_id: int = Depends(require_user),
+):
+    """AI grading for slide cards (rule_to_elements, definition).
+
+    Grounded: the item's stored body (verbatim from the slide) is the
+    element list; the LLM grades coverage against it. Fallback on any
+    error: self-grade. Same override, timeout and demo-cap rules as the
+    case_to_principle grader."""
+    demo = request.session.get("role") == "demo"
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT ca.document_id, si.body, d.my_hook, ca.type
+                FROM cards ca
+                JOIN documents d ON d.id = ca.document_id
+                LEFT JOIN slide_items si ON si.id = ca.slide_item_id
+                WHERE ca.id = %s AND ca.active AND d.user_id = %s
+                """,
+                (card_id, user_id),
+            )
+            row = cur.fetchone()
+            if row is None or not row[1]:
+                raise HTTPException(status_code=404)
+            doc_id, body, my_hook, card_type = row
+
+            grades = None
+            fallback_reason = None
+            if len(typed_answer.split()) < 5:
+                fallback_reason = "answer too short (min 5 words) — self-grade"
+            elif demo and demo_calls_today(cur, user_id) >= DEMO_DAILY_CAP:
+                fallback_reason = "demo daily AI grading limit reached — self-grade"
+            else:
+                from ratio.grader import grade_answer as llm_grade
+                from ratio.llm import LLMClient, LlmError
+
+                elements = [{"id": 1, "label": body[:200]}]
+                try:
+                    client = LLMClient.from_env()
+                    grades = llm_grade(client, elements, typed_answer)
+                    log_event(cur, user_id, "ai_grade", {
+                        "card_id": card_id, "document_id": doc_id,
+                        "graded": grades is not None, "kind": "slides",
+                    })
+                except (LlmError, Exception):
+                    grades = None
+                if grades is None:
+                    fallback_reason = "grading failed or timed out — self-grade"
+                    log_event(cur, user_id, "ai_grade_failed", {
+                        "card_id": card_id, "document_id": doc_id, "kind": "slides",
+                    })
+        conn.commit()
+
+    if grades is not None:
+        from ratio.grader import is_correct
+
+        correct = is_correct(grades)
+        return templates.TemplateResponse(
+            request, "ai_slide_result.html",
+            {
+                "card": {"card_id": card_id, "document_id": doc_id, "my_hook": my_hook,
+                         "type": card_type, "answer_value": body},
+                "typed": typed_answer, "correct": correct,
+                "grades": grades, "fallback_reason": None,
+                "hints_used": hints_used, "latency_ms": latency_ms,
+                "mode": mode, "confidence": confidence,
+            },
+        )
+
+    with connect() as conn:
+        with conn.cursor() as cur:
+            remaining = [c["card_id"] for c in _due_cards(cur, user_id)
+                         if c["card_id"] != card_id]
+        conn.commit()
+    return templates.TemplateResponse(
+        request, "ai_slide_result.html",
+        {
+            "card": {"card_id": card_id, "document_id": doc_id, "my_hook": my_hook,
+                     "type": card_type, "answer_value": body},
+            "typed": typed_answer, "correct": None, "grades": {},
+            "fallback_reason": fallback_reason,
+            "hints_used": hints_used, "latency_ms": latency_ms,
+            "mode": mode, "confidence": confidence,
+            "self_grade_remaining": remaining,
+        },
+    )
+
+
+@router.post("/card/{card_id}/final-decision-slide")
+def recall_final_decision_slide(
+    request: Request,
+    card_id: int,
+    final: str = Form(...),
+    ai_decision: str = Form(""),
+    typed_answer: str = Form(""),
+    hints_used: int = Form(0),
+    latency_ms: int = Form(0),
+    mode: str = Form("review"),
+    confidence: str = Form(""),
+    user_id: int = Depends(require_user),
+):
+    """Scheduling for slide cards uses her final decision (same rules and
+    logging as case_to_principle)."""
+    return recall_final_decision(
+        request, card_id, final, ai_decision, typed_answer, hints_used,
+        latency_ms, mode, confidence, user_id,
     )

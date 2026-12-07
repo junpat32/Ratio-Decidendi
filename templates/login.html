@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,7 +10,7 @@
   <main class="container" style="max-width: 24rem; margin-top: 4rem;">
     <h1>Ratio</h1>
     <p>Case briefs with quotes the app checks itself.</p>
-    {% if error %}<article style="border-color: #c62828;"><p>{{ error }}</p></article>{% endif %}
+    {% if error %}<article style="border-color: var(--ratio-red);"><p>{{ error }}</p></article>{% endif %}
     <form method="post" action="/login">
       <label>Email
         <input type="email" name="email" required autofocus>
@@ -24,7 +24,7 @@
     <form method="post" action="/login/demo">
       <button type="submit" class="outline">Try the demo</button>
     </form>
-    <p style="font-size:0.85rem;color:#66717d;">The demo shows public judgments —
+    <p style="font-size:0.85rem;color: var(--ratio-muted);">The demo shows public judgments —
     view-only, no account needed.</p>
   </main>
 </body>

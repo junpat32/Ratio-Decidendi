@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Problem — Ratio{% endblock %}
+{% block content %}
+<h1>Problem question</h1>
+<article>
+  <p class="judgment-text">{{ problem.text }}</p>
+  {% if problem.subject %}<p class="note">Subject: {{ problem.subject }}</p>{% endif %}
+  {% if problem.time_limit %}<p class="note">Time limit: {{ problem.time_limit }} minutes (reminder only)</p>{% endif %}
+</article>
+
+<div class="demo-banner" role="note" style="margin:0.75rem 0;">
+  This checklist only uses your confirmed materials.
+</div>
+
+<h2>Issue checklist</h2>
+{% if not issues %}
+<article>
+  <p>Ratio couldn't match this question to your materials yet. Add issues yourself.</p>
+</article>
+{% endif %}
+{% for i in issues %}
+<div class="field-card" id="issue-{{ i.id }}">
+  <div class="field-head">
+    <strong>{{ i.label }}</strong>
+    <span class="note">· {{ i.kind }}: {{ i.linked_name }}</span>
+    <span class="pill pill-gray">{{ 'yours' if i.source == 'user' else 'AI-proposed' }}</span>
+  </div>
+  {% if i.linked_quote %}<p class="judgment-text note">“{{ i.linked_quote[:180] }}”</p>{% endif %}
+  {% if request.session.get('role') != 'demo' %}
+  <div class="card-actions">
+    <form method="post" action="/problems/{{ problem.id }}/issues/{{ i.id }}/label" style="display:flex; gap:0.4rem;">
+      <input name="label" value="{{ i.label }}" style="max-width:20rem;">
+      <button class="outline" type="submit">Rename</button>
+    </form>
+    <form method="post" action="/problems/{{ problem.id }}/issues/{{ i.id }}/remove">
+      <button class="outline" type="submit">Remove</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% if request.session.get('role') != 'demo' %}
+<details>
+  <summary class="note">Add your own issue</summary>
+  <form method="post" action="/problems/{{ problem.id }}/issues/add">
+    <label>Issue label <input name="label" required placeholder="e.g. Was the presumption rebutted?"></label>
+    <label>Link to
+      <select name="linked_kind">
+        <option value="case">a confirmed case</option>
+        <option value="rule">a confirmed slide rule</option>
+      </select>
+    </label>
+    <label>Item id <input type="number" name="linked_id" required></label>
+    <button class="outline" type="submit">Add issue</button>
+  </form>
+  <p class="note">Choose from your confirmed bank; invalid ids are refused.</p>
+</details>
+{% endif %}
+
+{% if issues %}
+<a href="/problems/{{ problem.id }}/answer" role="button">Answer this problem</a>
+<p class="note">{{ attempts }} attempt{{ 's' if attempts != 1 }} so far.</p>
+{% endif %}
+{% endblock %}

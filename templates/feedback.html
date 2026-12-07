@@ -15,7 +15,7 @@
   <label for="text">What happened?</label>
   <textarea name="text" id="text" rows="5" required
             placeholder="e.g. The quote highlight on the holding field pointed at the wrong paragraph."></textarea>
-  {% if error %}<p style="color:#c62828;">{{ error }}</p>{% endif %}
+  {% if error %}<p style="color: var(--ratio-red);">{{ error }}</p>{% endif %}
   <button type="submit">Send</button>
 </form>
 <p class="note">Your note includes the page you were on{% if document_id %} and this case{% endif %}.</p>

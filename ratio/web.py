@@ -18,6 +18,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ratio.auth import current_user_id, require_user, require_write_user
 from ratio.db import connect, log_event, apply_migrations
+from ratio.template_env import shared_templates
+templates = shared_templates()
 from ratio.grader import generate_ratio_elements
 from ratio.parse import ScannedPdfError
 from ratio.recall import create_cards_for_brief, make_short_name
@@ -26,7 +28,7 @@ from ratio.service import friendly_error, ingest_document, run_extraction
 load_dotenv()
 
 BASE_DIR = Path(__file__).parent.parent
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
 
 IS_PRODUCTION = os.environ.get("APP_ENV") == "production"
 
@@ -46,9 +48,17 @@ app.add_middleware(
 
 from ratio.web_recall import router as recall_router  # noqa: E402
 from ratio.web_account import router as account_router  # noqa: E402
+from ratio.web_slides import router as slides_router  # noqa: E402
+from ratio.web_mixed import router as mixed_router  # noqa: E402
+from ratio.web_problems import router as problems_router  # noqa: E402
+from ratio.web_case_map import router as case_map_router  # noqa: E402
 
 app.include_router(recall_router)
 app.include_router(account_router)
+app.include_router(slides_router)
+app.include_router(mixed_router)
+app.include_router(problems_router)
+app.include_router(case_map_router)
 
 # installable web app assets (manifest, icons, service worker)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -566,6 +576,28 @@ def confirm(document_id: int, user_id: int = Depends(require_write_user)):
             log_event(conn, user_id, "cards_created", {
                 "document_id": document_id, "cards": created,
             })
+            # FEATURE_MIXED: backfill facts_to_topic cards on confirm
+            from ratio.features import mixed_enabled
+
+            if mixed_enabled():
+                from ratio.web_mixed import backfill_topic_cards
+
+                backfill_topic_cards(cur, user_id)
+            # FEATURE_CASE_MAP: suggest links for this confirmed brief
+            from ratio.features import case_map_enabled
+
+            if case_map_enabled():
+                from ratio.web_case_map import scan_document_links
+
+                try:
+                    suggestions = scan_document_links(conn, document_id, user_id)
+                    log_event(conn, user_id, "case_links_suggested", {
+                        "document_id": document_id, "suggestions": suggestions,
+                    })
+                except Exception:
+                    log_event(conn, user_id, "case_links_scan_failed", {
+                        "document_id": document_id,
+                    })
             # grounded key elements for AI grading (regenerates only when
             # the ratio text changed; failures just leave the old set)
             try:

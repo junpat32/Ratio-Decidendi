@@ -34,7 +34,38 @@
     <p class="note">You will grade yourself after answering.</p>
   {% endif %}
 
-  {% if card.type == 'case_to_principle' %}
+  {% if card.type in ('rule_to_elements', 'definition') %}
+    <h2>{% if card.type == 'rule_to_elements' %}Elements of this rule{% else %}Define this term{% endif %}</h2>
+    <p class="judgment-text"><strong>{{ card.cue_value }}</strong></p>
+    <form method="post" action="/recall/card/{{ card.card_id }}/ai-grade-slide" id="answer-form">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="hints_used" id="hints_used" value="0">
+      <input type="hidden" name="latency_ms" id="latency_ms" value="0">
+      <label for="typed_answer">{% if card.type == 'rule_to_elements' %}State the elements (at least 5 words){% else %}State the meaning (at least 5 words){% endif %}</label>
+      <textarea name="typed_answer" id="typed_answer" rows="3" required></textarea>
+      <button type="submit">Submit</button>
+    </form>
+    <p class="note">Your answer is checked against the slide's own wording.
+    You can overrule the marking afterwards.</p>
+  {% elif card.type in ('statute', 'case_mention') %}
+    <h2>{% if card.type == 'statute' %}Statute: {{ card.cue_value }}{% else %}Case: {{ card.cue_value }}{% endif %}</h2>
+    <p class="judgment-text">{{ card.answer_value or 'Recall what this covers.' }}</p>
+    <form method="post" action="/recall/card/{{ card.card_id }}/self-grade" id="self-grade-form">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="got_it" id="got_it" value="true">
+      <button class="outline" type="button" id="reveal-btn">Think, then reveal</button>
+      <div id="reveal-zone" hidden>
+        <p class="judgment-text">{{ card.answer_value }}</p>
+        <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
+        <button class="outline" type="submit" onclick="document.getElementById('got_it').value='false'">Missed it</button>
+      </div>
+      <script>
+        document.getElementById('reveal-btn').addEventListener('click', () => {
+          document.getElementById('reveal-zone').hidden = false;
+        });
+      </script>
+    </form>
+  {% elif card.type == 'case_to_principle' %}
     {% if elements %}
     <form method="post" action="/recall/card/{{ card.card_id }}/ai-grade" id="answer-form">
       <input type="hidden" name="mode" value="{{ mode }}">
@@ -43,6 +74,16 @@
       <label for="typed_answer">State the principle in your own words (at least 5 words)</label>
       <textarea name="typed_answer" id="typed_answer" rows="3" required
                 placeholder="e.g. A court is functus officio only once the order is sealed..."></textarea>
+      {% if confidence_enabled() %}
+      <label>How confident are you? <span class="note">(optional)</span>
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess"> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure"> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
+      <p class="note conf-nudge">Rating your confidence helps you spot weak areas.</p>
+      {% endif %}
       <div class="card-actions">
         <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
         <button type="submit">Submit</button>
@@ -85,6 +126,16 @@
       <button class="outline" type="button" id="reveal-btn">Think of the principle, then reveal</button>
       <div id="reveal-zone" hidden>
         <div id="hint-zone"></div>
+      {% if confidence_enabled() %}
+      <label>How confident are you? <span class="note">(optional)</span>
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess"> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure"> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
+      <p class="note conf-nudge">Rating your confidence helps you spot weak areas.</p>
+      {% endif %}
         <button class="outline" type="button" onclick="getHint(1)">Hint (initials)</button>
         <hr>
         <button type="submit" onclick="document.getElementById('got_it').value='true'">Got it</button>
@@ -100,9 +151,24 @@
     <label for="typed_answer">Your answer — the case name</label>
     <input type="text" name="typed_answer" id="typed_answer" required autocomplete="off"
            placeholder="e.g. Julasiri Akilmara">
+      {% if confidence_enabled() %}
+      <label>How confident are you? <span class="note">(optional)</span>
+        <div class="conf-picker" role="radiogroup">
+          <label class="conf-opt"><input type="radio" name="confidence" value="guess"> Guess</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="unsure"> Unsure</label>
+          <label class="conf-opt"><input type="radio" name="confidence" value="sure"> Sure</label>
+        </div>
+      </label>
+      <p class="note conf-nudge">Rating your confidence helps you spot weak areas.</p>
+      {% endif %}
     <div class="card-actions">
       <button type="button" class="outline" id="hint-btn" onclick="nextHint()">Hint</button>
       <button type="submit">Submit</button>
+      {% if mode == 'drill' and calibration_enabled() %}
+      <button type="submit" name="confidence" value="guess" class="outline conf-tap">Guess</button>
+      <button type="submit" name="confidence" value="unsure" class="outline conf-tap">Unsure</button>
+      <button type="submit" name="confidence" value="sure" class="conf-tap">Sure</button>
+      {% endif %}
     </div>
     <div id="hint-zone" class="note" style="margin-top:0.5rem;"></div>
   </form>

@@ -12,6 +12,7 @@
       <input type="hidden" name="hints_used" value="{{ hints_used }}">
       <input type="hidden" name="latency_ms" value="{{ latency_ms }}">
       <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="confidence" value="{{ confidence or '' }}">
       <input type="hidden" name="ai_decision" value="">
       <button class="outline" name="final" value="correct">I was right</button>
       <button class="outline" name="final" value="wrong">I was wrong</button>
@@ -39,6 +40,7 @@
       <input type="hidden" name="hints_used" value="{{ hints_used }}">
       <input type="hidden" name="latency_ms" value="{{ latency_ms }}">
       <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="confidence" value="{{ confidence or '' }}">
       <input type="hidden" name="ai_decision" value="{{ 'true' if correct else 'false' }}">
       <p class="note">Do you agree with this marking?</p>
       <button name="final" value="correct">I was right</button>

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Upload slides — Ratio{% endblock %}
+{% block content %}
+<h1>Upload lecture slides</h1>
+{% if error %}
+<article style="border-color: var(--ratio-red);"><p>{{ error }}</p></article>
+{% endif %}
+<form method="post" action="/slides/upload" enctype="multipart/form-data">
+  <label for="file">Slide deck PDF (text-based)</label>
+  <input type="file" id="file" name="file" accept="application/pdf" required>
+  <label>Subject <input name="subject" placeholder="e.g. Criminal Law"></label>
+  <label>Topic <input name="topic" placeholder="e.g. Trafficking"></label>
+  <label>Lecture date (optional, enables pre-lecture mode)
+    <input type="date" name="lecture_date"></label>
+  <button type="submit">Extract items</button>
+</form>
+<p class="note">Slides are private to your account — never shared or copied
+into the demo. Image-only decks are rejected; export from PowerPoint as PDF.</p>
+{% endblock %}

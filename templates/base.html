@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,8 +16,13 @@
       --ratio-amber: #b58a00;
       --ratio-red: #c62828;
       --ratio-line: #e3e7ec;
-      --ratio-muted: #66717d;
+      --ratio-muted: #5b6570;         /* WCAG AA 4.6:1 on white */
     }
+
+    /* The app is light-theme only: data-theme="light" on <html> pins
+       Pico's variables regardless of prefers-color-scheme, so cards with
+       light backgrounds always get Pico's light text colours. */
+    body { background: var(--pico-background-color); color: var(--pico-color); }
 
     body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
@@ -47,7 +52,17 @@
       padding: 0.5rem 1rem;
     }
     .app-header .container { padding: 0; margin: 0 auto; }
-    .app-header nav { display: flex; justify-content: space-between; align-items: center; }
+    .app-header nav {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: nowrap; gap: 0.25rem;
+    }
+    .app-header nav > span:last-child { white-space: nowrap; display: flex; align-items: center; }
+    .app-header a { white-space: nowrap; }
+    @media (max-width: 480px) {
+      .app-header .brand { font-size: 0.95rem; }
+      .app-header a { margin-left: 0.4rem; font-size: 0.9rem; }
+      .app-header button.linkish { margin-left: 0.4rem; font-size: 0.9rem; }
+    }
     .app-header a { color: #fff; text-decoration: none; margin-left: 0.75rem; }
     .app-header a:hover { text-decoration: underline; }
     .app-header .brand { font-weight: 700; letter-spacing: 0.02em; }
@@ -65,9 +80,9 @@
       font-size: 0.75rem; font-weight: 600; white-space: nowrap;
     }
     .pill::before { font-style: normal; font-size: 0.8rem; }
-    .pill-green { background: #e4efe5; color: var(--ratio-green); }
+    .pill-green { background: #e4efe5; color: #245c28; }
     .pill-green::before { content: "\2713"; }  /* check mark */
-    .pill-amber { background: #f6efd9; color: #8a6a00; }
+    .pill-amber { background: #f6efd9; color: #6d5500; }
     .pill-amber::before { content: "!"; font-weight: 800; }
     .pill-gray { background: #eef1f4; color: #4a5560; }
     .pill-gray::before { content: "\2026"; }  /* ellipsis char */
@@ -81,7 +96,8 @@
       border-radius: 8px;
       padding: 0.85rem 1rem;
       margin-bottom: 0.75rem;
-      background: #fff;
+      background: var(--pico-card-background-color);
+      color: var(--pico-color);
     }
     .field-card.selected { border-left-color: var(--ratio-accent); }
     .field-card .field-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
@@ -94,12 +110,12 @@
     /* Paragraph chips */
     .para-chip {
       display: inline-flex; align-items: center;
-      background: #eef2f6; color: var(--ratio-accent);
+      background: #eef2f6; color: #1a3a5c;
       border: 1px solid #d5dde5; border-radius: 999px;
       padding: 0.05rem 0.55rem; font-size: 0.78rem; font-weight: 600;
       cursor: pointer; text-decoration: none; font-family: inherit;
     }
-    .para-chip:hover { background: #e0e8f0; }
+    .para-chip:hover { background: #e0e8f0; color: #1a3a5c; }
 
     /* Judgment paragraphs */
     .para-anchor { scroll-margin-top: 5rem; padding: 0.6rem 0 0.6rem 3.2rem; position: relative; }
@@ -113,14 +129,16 @@
       margin-left: -3px;
       padding-left: calc(3.2rem - 3px + 3px);
     }
-    mark.para-highlight-quote { background: #ffe08a; border-radius: 3px; padding: 0.05em 0.15em; }
+    mark.para-highlight-quote { background: #ffe08a; color: #241c00; border-radius: 3px; padding: 0.05em 0.15em; }
     @keyframes flash-para { 0% { background: #fff3c4; } 100% { background: transparent; } }
     .flash { animation: flash-para 1.6s ease-out; }
 
     /* Review layout */
     .review-head {
       position: sticky; top: 0; z-index: 20;
-      background: #fff; border-bottom: 1px solid var(--ratio-line);
+      background: var(--pico-background-color);
+      color: var(--pico-color);
+      border-bottom: 1px solid var(--ratio-line);
       padding: 0.75rem 1rem;
     }
     .review-head .title-row { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
@@ -182,6 +200,16 @@
     .note { font-size: 0.85rem; color: var(--ratio-muted); }
     .main-container { max-width: 72rem; }
 
+        {% if confidence_enabled() %}
+    .conf-taps { display: inline-flex; gap: 0.4rem; margin-left: 0.5rem; }
+    .conf-picker { display: flex; gap: 0.5rem; }
+    .conf-opt { display: inline-flex; align-items: center; gap: 0.3rem;
+                border: 1px solid var(--ratio-line); border-radius: 999px;
+                padding: 0.25rem 0.75rem; cursor: pointer; }
+    .conf-opt:has(input:checked) { border-color: var(--ratio-accent);
+                                   background: #f2f6fa; font-weight: 600; }
+    {% endif %}
+
     .demo-banner {
       background: #fff8e1; border-bottom: 1px solid #e8d48a;
       color: #7a5c00; text-align: center; padding: 0.4rem 1rem;
@@ -209,6 +237,10 @@
         {% if request.session.get('role') != 'demo' %}<a href="/upload">Upload</a>{% endif %}
         <a href="/cases">My cases</a>
         <a href="/recall">Recall</a>
+        {% if slides_enabled() %}<a href="/slides">Slides</a>{% endif %}
+        {% if mixed_enabled() %}<a href="/mixed">Which law?</a>{% endif %}
+        {% if problems_enabled() %}<a href="/problems">Problems</a>{% endif %}
+        {% if case_map_enabled() %}<a href="/map">Map</a>{% endif %}
         <a href="/account">Account</a>
         <form method="post" action="/logout">
           <button class="linkish" type="submit">Log out</button>

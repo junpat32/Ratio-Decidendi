@@ -41,6 +41,145 @@
   </tbody>
 </table>
 {% endif %}
+
+
+{% if mastery is not none %}
+<h2>Mastery</h2>
+<p class="note">Recalled correctly on 3 separate days — the durable kind of
+knowing (Rawson, Dunlosky &amp; Sciartelli 2013: recall across separate days
+beats massed practice).</p>
+{% if mastery %}
+<table>
+  <thead><tr><th>Topic</th><th>Mastered</th><th>Total cards</th></tr></thead>
+  <tbody>
+    {% for row in mastery %}
+    <tr><td>{{ row.topic }}</td><td>{{ row.mastered }}</td><td>{{ row.total }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="note">No cards yet.</p>
+{% endif %}
+
+<h2>Calibration</h2>
+<p class="note">Students overestimate their learning and stop too early
+(Dunlosky &amp; Rawson 2012) — rating your confidence exposes it. Hinted
+answers are excluded.</p>
+{% if calib_rows %}
+<table>
+  <thead><tr><th>You said</th><th>Rated answers</th><th>% correct</th></tr></thead>
+  <tbody>
+    {% for row in calib_rows %}
+    <tr>
+      <td>{{ row.confidence | capitalize }}</td>
+      <td>{{ row.n }}</td>
+      <td>
+        {% if row.enough %}{{ '%.0f' % (row.rate * 100) }}%
+        {% else %}not enough data yet{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if calib_flags.overconfident %}
+<p><span class="pill pill-amber">Overconfident</span> Your 'Sure' answers
+are right less than 70% of the time — trust them less and keep testing
+them.</p>
+{% endif %}
+{% if calib_flags.underconfident %}
+<p><span class="pill pill-green">Underconfident</span> Your 'Guess' answers
+are right more than 60% of the time — you know more than you think.</p>
+{% endif %}
+{% else %}
+<p class="note">No rated answers yet — use the Guess / Unsure / Sure
+buttons in drills and mixed practice.</p>
+{% endif %}
+
+{% if blind_spots %}
+<h2>Blind spots</h2>
+<p class="note">Cards you rated 'Sure' but got wrong in the last 14 days.
+They come first in your daily queue.</p>
+<ul>
+  {% for card_id in blind_spots %}
+  <li><a href="/recall/card/{{ card_id }}">card {{ card_id }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endif %}
+
+{% if confidence_enabled() %}
+<h2>Calibration</h2>
+{% if calibration %}
+<table>
+  <thead><tr><th>You said</th><th>Answers</th><th>Actually right</th></tr></thead>
+  <tbody>
+    {% for c in calibration %}
+    <tr>
+      <td>
+        {% if c.confidence == 'guess' %}Guess
+        {% elif c.confidence == 'unsure' %}Unsure
+        {% else %}Sure{% endif %}
+      </td>
+      <td>{{ c.total }}</td>
+      <td>{{ '%.0f' % (c.rate * 100) }}%</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% set enough = calibration | selectattr('total', 'ge', 10) | list | length == calibration | length %}
+{% if enough and calibration | length == 3 %}
+<p class="note">A well-calibrated student is right more often when 'Sure' than
+when 'Guessing'. If 'Sure' isn't your best row, trust it less.</p>
+{% else %}
+<p class="note">Rates become reliable around 10 answers per level — keep going.</p>
+{% endif %}
+{% else %}
+<p class="note">No confidence data yet — rating your confidence when you answer
+helps you spot weak areas.</p>
+{% endif %}
+{% endif %}
+
+{% if sure_wrong %}
+<h2>Wrong while 'Sure'</h2>
+<ul>
+  {% for w in sure_wrong %}
+  <li>{{ w.short_name }} · {{ w.type | replace('_', ' ') }} ·
+    <a href="/recall/card/{{ w.card_id }}">review this card</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if mixed %}
+<h2>Which law applies?</h2>
+<p>{{ mixed.total }} first attempts · {{ '%.0f' % (mixed.rate * 100) }}% correct overall</p>
+{% if mixed.by_subject %}
+<table>
+  <thead><tr><th>Subject</th><th>First attempts</th><th>Correct</th></tr></thead>
+  <tbody>
+    {% for subject, s in mixed.by_subject.items() %}
+    <tr><td>{{ subject }}</td><td>{{ s.total }}</td><td>{{ '%.0f' % (s.rate * 100) }}%</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
+
+{% if problems %}
+<div id="problem_stats_panel">
+<h2>Problem practice</h2>
+<p>{{ problems.attempts }} attempt{{ 's' if problems.attempts != 1 }} ·
+average issues spotted {{ '%.0f' % (problems.avg_spotted * 100) }}%</p>
+{% if problems.most_missed %}
+<p class="note">Most missed:</p>
+<ul>
+  {% for kind, item_id, missed in problems.most_missed %}
+  <li>{{ kind }} {{ item_id }} — missed {{ missed }} time{{ 's' if missed != 1 }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endif %}
+
 <h2>AI grader</h2>
 {% if grader.ai_graded %}
 <p>{{ grader.ai_graded }} answers AI-graded · {{ grader.overridden }} overridden
