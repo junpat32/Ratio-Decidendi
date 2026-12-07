@@ -28,7 +28,7 @@
   document.body.addEventListener('slides-ready', () => window.location.reload());
 </script>
 {% elif status == 'failed' %}
-<article style="border-color:#c62828;">
+<article style="border-color: var(--ratio-red);">
   <p>Extraction failed.</p>
   <form method="post" action="/slides/retry/{{ document_id }}"><button>Retry</button></form>
 </article>

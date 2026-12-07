@@ -390,3 +390,28 @@ def topic_map(request: Request, topic: str, user_id: int = Depends(require_user)
     width = max(len(cases) * (node_w + gap), 400)
     svg_cases = []
     positions = {}
+    for i, c in enumerate(cases):
+        x = i * (node_w + gap)
+        positions[c["id"]] = (x + node_w / 2, 30 + node_h / 2)
+        svg_cases.append({
+            "x": x, "y": 30, "label": c["name"][:22],
+            "date": c["decided_on"].strftime("%d %b %Y") if c["decided_on"] else "",
+        })
+    svg_links = []
+    for link in links:
+        if link["from"] in positions and link["to"] in positions:
+            x1, y1 = positions[link["from"]]
+            x2, y2 = positions[link["to"]]
+            svg_links.append({
+                "x1": x1, "y1": 30 + node_h, "x2": x2, "y2": 30 + node_h,
+                "label": link["relation"],
+                "dashed": link["status"] == "suggested",
+                "confirmed": link["status"] == "confirmed",
+            })
+    return templates.TemplateResponse(
+        request, "topic_map.html",
+        {
+            "topic": topic, "cases": svg_cases, "links": svg_links,
+            "width": width, "height": 240,
+        },
+    )

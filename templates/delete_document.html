@@ -2,14 +2,14 @@
 {% block title %}Delete case — Ratio{% endblock %}
 {% block content %}
 <h1>Delete this case?</h1>
-<article style="border-color:#c62828;">
+<article style="border-color: var(--ratio-red);">
   <h2>{{ title }}</h2>
   <p>This removes the document, its paragraphs, brief and fields from your
   case bank. Your quiz history and activity log are kept for your metrics.</p>
   <p><strong>This cannot be undone.</strong></p>
   <div class="card-actions">
     <form method="post" action="/document/{{ document_id }}/delete">
-      <button type="submit" style="background:#c62828;">Yes, delete it</button>
+      <button type="submit" style="background:#c62828;color:#fff;">Yes, delete it</button>
     </form>
     <a href="/review/{{ document_id }}" role="button" class="outline">Cancel</a>
   </div>

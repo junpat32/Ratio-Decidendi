@@ -219,3 +219,23 @@ def test_production_flag_set_boot_no_500(prod_client):
         assert r.status_code in (200, 303, 404), f"demo {page} returned {r.status_code}"
     # demo read-only on problems (404 by design)
     assert prod_client.get("/problems").status_code == 404
+
+
+# ---------------------------------------------------------------- UI contrast fix
+
+
+def test_base_template_forces_light_theme():
+    """data-theme="light" on <html>: every page renders the same
+    regardless of prefers-color-scheme (Pico v2 honours the attribute)."""
+    from pathlib import Path
+
+    src = Path("templates/base.html").read_text(encoding="utf-8")
+    assert '<html lang="en" data-theme="light">' in src
+    # cards no longer hard-code a white background with inherited text
+    assert "background: #fff;" not in src
+    # and templates render with it
+    from fastapi.testclient import TestClient
+    from ratio import web
+    with TestClient(web.app) as c:
+        r = c.get("/login")
+        assert b'<html lang="en" data-theme="light">' in r.content
